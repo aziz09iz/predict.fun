@@ -1,10 +1,12 @@
 # Runtime dependencies
-# websockets dipakai untuk sumber data utama (Binance kline & CLOB order book).
+# websockets dipakai untuk sumber data utama (Binance kline & order book Predict).
 # Tanpa paket ini bot tetap jalan lewat REST polling.
 websockets>=12.0
 # pyyaml untuk config.yaml (setting bot).
 pyyaml>=6.0
 # httpx: satu client HTTP bersama untuk feed publik (reuse koneksi).
 httpx>=0.27
-# SDK resmi Polymarket (Deposit Wallet, relayer, order, redeem).
-polymarket-client>=0.12
+# eth-account: tanda tangan login Predict (EIP-191) & alamat wallet.
+eth-account>=0.11
+# SDK resmi Predict (order signing, amount helper, approval, redeem).
+predict-sdk>=0.0.22

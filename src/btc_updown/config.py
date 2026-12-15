@@ -76,10 +76,10 @@ class Config:
     # Akun paper
     start_balance: float = 1000.0
     stake: float = 10.0
-    fee_model: str = "taker"  # taker (formula Polymarket) | bps
-    fee_rate: float = 0.05  # taker fee BTC 5m/15m up/down (docs Polymarket)
+    fee_model: str = "predict"  # predict | taker | bps
+    fee_rate: float = 0.02  # taker fee (Predict BTC 5m: 0.02)
     fee_bps: float = 0.0  # hanya untuk fee_model "bps"
-    settle_fee_bps: float = 0.0  # Polymarket tidak memungut fee saat settle
+    settle_fee_bps: float = 0.0  # Predict tidak memungut fee saat settle
     slippage_bps: float = 0.0  # entry sudah di harga ask
     db_path: str = "data/paper.db"
 
@@ -89,7 +89,7 @@ class Config:
     # Trading
     entry_cutoff_seconds: int = 30
     settle_fallback_seconds: int = 600
-    paper_fallback: bool = True  # akun paper boleh settle pakai spot kalau Gamma telat
+    paper_fallback: bool = True  # akun paper boleh settle pakai spot kalau market telat
 
     # Market data
     price_provider: str = "binance"
@@ -103,7 +103,6 @@ class Config:
     # Notifikasi
     notify_level: str = "all"  # all | trades | errors | off
     skip_alerts: str = "digest"  # digest | each | off
-    signal_alerts: bool = False  # kirim alert tiap sinyal (on/off via /signal)
     daily_summary: bool = True
     daily_summary_hour: int = 0  # UTC
 
@@ -154,8 +153,8 @@ def load_config(path: str | Path | None = None, env_path: str | Path | None = No
     cfg = Config(
         start_balance=_float(paper.get("start_balance"), 1000.0),
         stake=_float(paper.get("stake"), 10.0),
-        fee_model=_as_choice(paper.get("fee_model"), "taker", ("taker", "bps")),
-        fee_rate=_float(paper.get("fee_rate"), 0.05),
+        fee_model=_as_choice(paper.get("fee_model"), "predict", ("predict", "taker", "bps")),
+        fee_rate=_float(paper.get("fee_rate"), 0.02),
         fee_bps=_float(paper.get("fee_bps"), 0.0),
         settle_fee_bps=_float(paper.get("settle_fee_bps"), 0.0),
         slippage_bps=_float(paper.get("slippage_bps"), 0.0),
@@ -171,7 +170,6 @@ def load_config(path: str | Path | None = None, env_path: str | Path | None = No
         candle_limit=_int(runtime.get("candle_limit"), 120),
         notify_level=_as_choice(notif.get("level"), "all", NOTIFY_LEVELS),
         skip_alerts=_as_choice(notif.get("skip_alerts"), "digest", SKIP_ALERT_MODES),
-        signal_alerts=_as_bool(notif.get("signal_alerts"), False),
         daily_summary=_as_bool(notif.get("daily_summary"), True),
         daily_summary_hour=_int(notif.get("daily_summary_hour"), 0),
         live_enabled=_as_bool(live.get("enabled"), False),
@@ -200,17 +198,6 @@ def _fmt_scalar(value) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def update_env_value(path: str | Path, key: str, value: str) -> None:
-    """Set satu ``KEY=VALUE`` di .env tanpa menyentuh komentar/baris lain."""
-    p = Path(path)
-    lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
-    for i, line in enumerate(lines):
-        if re.match(rf"^{re.escape(key)}\s*=", line):
-            lines[i] = f"{key}={value}"
-            break
-    else:
-        lines.append(f"{key}={value}")
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def update_yaml_scalar(path: str | Path, dotted_key: str, value) -> None:

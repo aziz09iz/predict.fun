@@ -163,18 +163,19 @@ class PaperEngine:
         bb: tuple[float, float, float] | None = None,
         fee_bps: float = 0.0,
         fee_rate: float | None = None,
+        fee_model: str = "taker",
         account: str | None = None,
         max_price: float | None = None,
         token: str | None = None,
-        tick: float | None = None,
+        **kwargs,  # field tambahan khusus akun live (market) diabaikan di paper
     ) -> int | None:
         """Buka posisi paper.
 
         Return None kalau market ini sudah pernah ditradingkan di akun tsb.
 
         Fee:
-        - ``fee_rate`` (model taker Polymarket): ``shares * rate * p * (1 - p)``
-          sesuai docs resmi (BTC 5m/15m up/down: rate 0.05).
+        - ``fee_model="predict"``: ``shares * rate * min(p, 1-p)`` (Predict.fun).
+        - ``fee_model="taker"``: ``shares * rate * p * (1-p)`` (model taker umum).
         - ``fee_bps``: fee flat persen dari stake (model lama).
         Kas berkurang sebesar stake + fee.
         """
@@ -186,7 +187,10 @@ class PaperEngine:
 
         shares = stake / odds
         if fee_rate is not None and fee_rate > 0:
-            fee = round(shares * fee_rate * odds * (1 - odds), 5)
+            if fee_model == "predict":
+                fee = round(shares * fee_rate * min(odds, 1 - odds), 5)
+            else:
+                fee = round(shares * fee_rate * odds * (1 - odds), 5)
         else:
             fee = round(stake * fee_bps / 10_000, 8)
         if self.balance(name) < stake + fee:
@@ -213,7 +217,7 @@ class PaperEngine:
         self,
         market_slug: str,
         outcome_side: str,
-        source: str = "gamma",
+        source: str = "market-resolved",
         settle_fee_bps: float = 0.0,
         account: str | None = None,
     ) -> dict | None:

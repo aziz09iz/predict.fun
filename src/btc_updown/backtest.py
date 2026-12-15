@@ -2,10 +2,10 @@
 
 Data:
 - Harga BTC 1m dari Binance REST (publik).
-- Odds historis token Up/Down dari CLOB ``prices-history`` (publik).
-- Hasil resolusi market dari Gamma.
+- Odds historis token Up/Down dari Predict timeseries (``chance``).
+- Hasil resolusi market dari status market Predict.
 
-Catatan: harga historis CLOB adalah harga transaksi/mid, bukan ask penuh.
+Catatan: harga historis Predict adalah chance per menit (sparse), bukan ask penuh.
 Untuk paper backtest ini dipakai sebagai proksi odds entry.
 
 Jalankan::
@@ -22,12 +22,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .feeds.http import HttpError, get_json
-from .feeds.polymarket import PolymarketClient, aligned_start
+from .feeds.predictfun import PredictFunClient, aligned_start
 from .indicators import bollinger, ema, roc, rsi
 from .models import DOWN, UP, Candle
 
 BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
-CLOB_HISTORY = "https://data-api.polymarket.com/v2/prices-history"
 
 
 # --------------------------------------------------------------------------
@@ -64,33 +63,25 @@ class MarketData:
     history: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
 
 
-def fetch_market_data(client: PolymarketClient, slug: str) -> MarketData | None:
-    market = client.fetch_market(slug, closed_first=True)
-    if market is None:
+def fetch_market_data(client: PredictFunClient, slug: str) -> MarketData | None:
+    market = client.fetch_market(slug)
+    if market is None or not market.venue_id:
         return None
-    # Cukup ambil sisi Up; sisi Down dicerminkan (1 - p) untuk menghemat request.
-    up_token = market.token_for(UP)
+    # Chance (harga Yes) per menit; sisi Down dicerminkan (1 - p).
     history: dict[str, list[tuple[int, float]]] = {}
-    if up_token:
-        try:
-            payload = get_json(
-                CLOB_HISTORY,
-                {
-                    "token_id": up_token,
-                    "start": market.start_ts,
-                    "end": market.end_ts,
-                    "bucket_seconds": 60,
-                },
-            )
-        except HttpError:
-            payload = {}
-        up_hist = [
-            (int(point["timestamp"]), float(point["price"]))
-            for point in payload.get("data", [])
-            if "timestamp" in point and "price" in point
-        ]
-        history[UP] = up_hist
-        history[DOWN] = [(t, round(1.0 - p, 6)) for t, p in up_hist]
+    try:
+        points = client.timeseries(market.venue_id, market.start_ts, market.end_ts, "1m")
+    except HttpError:
+        points = []
+    up_hist = []
+    for point in points:
+        if "x" not in point or "y" not in point:
+            continue
+        value = float(point["y"])
+        # Predict mengirim chance dalam persen (0-100); normalisasi ke 0-1.
+        up_hist.append((int(point["x"]), value / 100.0 if value > 1 else value))
+    history[UP] = up_hist
+    history[DOWN] = [(t, round(1.0 - p, 6)) for t, p in up_hist]
     return MarketData(slug, market.start_ts, market.end_ts, market.resolved_outcome, history)
 
 
@@ -591,7 +582,7 @@ def load_data(
     if cached:
         progress(f"  cache: {cached} market sudah ada")
 
-    client = PolymarketClient()
+    client = PredictFunClient()
     slugs = sorted(needed)
     if max_markets:
         slugs = slugs[-max_markets:]
@@ -645,8 +636,8 @@ def print_report(results: list[VariantResult]) -> None:
         )
     print(
         "\nEdge = win% - avg odds (edge per trade di atas harga kontrak).\n"
-        "Catatan: odds historis = harga mid/trade CLOB (bukan ask penuh); "
-        "stake tetap; settle pakai hasil resmi Gamma."
+        "Catatan: odds historis = chance Predict per menit (bukan ask penuh); "
+        "stake tetap; settle pakai hasil resmi market."
     )
 
 
@@ -662,10 +653,13 @@ def write_csv(path: str, results: list[VariantResult]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .config import load_env
+
+    load_env()  # PREDICTFUN_API_KEY dari .env
     parser = argparse.ArgumentParser(description="Backtest strategi BTC Up/Down 5m")
     parser.add_argument("--hours", type=float, default=12, help="panjang data historis (jam)")
     parser.add_argument("--stake", type=float, default=10.0)
-    parser.add_argument("--sleep", type=float, default=0.15, help="jeda antar request ke CLOB/Gamma")
+    parser.add_argument("--sleep", type=float, default=0.15, help="jeda antar request ke Predict.fun")
     parser.add_argument("--max-markets", type=int, default=0, help="batasi jumlah market (0 = semua)")
     parser.add_argument("--preset", choices=["default", "rsi", "rsi-bb", "extra", "research", "all"], default="default",
                         help="set varian: default, rsi, rsi-bb, extra (EMA/ROC), research (volume/width), all")

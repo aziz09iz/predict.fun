@@ -1,5 +1,5 @@
 [Unit]
-Description=BTC Up/Down 5m live trading bot (Polymarket Deposit Wallet)
+Description=BTC Up/Down 5m live trading bot (Predict.fun, BNB Chain)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,16 +7,16 @@ Wants=network-online.target
 Type=simple
 User=ubuntu
 Group=ubuntu
-WorkingDirectory=/home/ubuntu/polymarket-up-down
-EnvironmentFile=/home/ubuntu/polymarket-up-down/.env
-ExecStart=/home/ubuntu/polymarket-up-down/.venv/bin/python -m btc_updown --live
+WorkingDirectory=/home/ubuntu/zcode/btc-updown-paper
+EnvironmentFile=/home/ubuntu/zcode/btc-updown-paper/.env
+ExecStart=/home/ubuntu/zcode/btc-updown-paper/.venv/bin/python -m btc_updown --live
 Restart=always
 RestartSec=5
 # SIGINT agar bot melakukan shutdown dengan rapi (stop listener, WS, dsb).
 KillSignal=SIGINT
 TimeoutStopSec=30
-StandardOutput=append:/home/ubuntu/polymarket-up-down/data/bot.log
-StandardError=append:/home/ubuntu/polymarket-up-down/data/bot.log
+StandardOutput=append:/home/ubuntu/zcode/btc-updown-paper/data/bot.log
+StandardError=append:/home/ubuntu/zcode/btc-updown-paper/data/bot.log
 
 [Install]
 WantedBy=multi-user.target

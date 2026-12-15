@@ -5,28 +5,63 @@
 paper:
   start_balance: 1000
   stake: 10
-  # Fee resmi Polymarket (docs): BTC 5m/15m up/down = taker 0.05.
-  # Formula: fee = shares x fee_rate x p x (1 - p), dibayar saat entry.
-  fee_model: taker   # taker (formula resmi) | bps
-  fee_rate: 0.05
+  # Fee resmi Predict.fun: taker 2% (feeRateBps 200).
+  # Formula: fee = shares x fee_rate x min(p, 1 - p), dibayar saat entry.
+  fee_model: predict # predict | taker | bps
+  fee_rate: 0.02
   fee_bps: 0         # hanya dipakai kalau fee_model: bps
-  settle_fee_bps: 0  # Polymarket tidak memungut fee saat settle
+  settle_fee_bps: 0  # Predict tidak memungut fee saat settle
   slippage_bps: 0    # entry sudah memakai harga ask order book
   db_path: data/paper.db
 
 # Satu akun paper per strategi.
+# Strategi di-deploy dari backtest 24 jam Predict timeseries dengan PF >= 2.0
+# (PF inf dan 0 trade tidak dipakai).
 strategies:
-  - name: BB20x2 60c
+  - name: BB20x2 60c          # PF 5.24
     mode: breakout
     period: 20
     mult: 2.0
     max_price: 0.60
-    enabled: false
-  - name: RSI5 mom 60c
+    enabled: true
+  - name: BB20x2 nolim        # PF 2.54
+    mode: breakout
+    period: 20
+    mult: 2.0
+    max_price: 1.01
+    enabled: true
+  - name: RSI5 25/75 60c      # PF 2.89
     mode: rsi-momentum
     period: 5
     mult: 2.0
     max_price: 0.60
+    low: 25
+    high: 75
+    rsi_period: 5
+    enabled: true
+  - name: RSI5 20/80 60c      # PF 2.96
+    mode: rsi-momentum
+    period: 5
+    mult: 2.0
+    max_price: 0.60
+    low: 20
+    high: 80
+    rsi_period: 5
+    enabled: true
+  - name: bb-rsi-confirm 60c  # PF 5.24
+    mode: bb-rsi-confirm
+    period: 20
+    mult: 2.0
+    max_price: 0.60
+    low: 30
+    high: 70
+    rsi_period: 5
+    enabled: true
+  - name: bb-rsi-confirm nolim # PF 2.50
+    mode: bb-rsi-confirm
+    period: 20
+    mult: 2.0
+    max_price: 1.01
     low: 30
     high: 70
     rsi_period: 5
@@ -35,7 +70,7 @@ strategies:
 trading:
   entry_cutoff_seconds: 30
   settle_fallback_seconds: 600
-  # Akun paper boleh settle pakai harga spot kalau Gamma belum resolved.
+  # Akun paper boleh settle pakai harga spot kalau market belum resolved.
   # Akun live selalu menunggu resolusi resmi.
   paper_fallback: true
 
@@ -51,14 +86,13 @@ runtime:
 notifications:
   level: 'all'            # all | trades | errors | off
   skip_alerts: digest   # digest | each | off
-  signal_alerts: true  # alert tiap sinyal (on/off via /signal)
   daily_summary: true
   daily_summary_hour: 0 # jam UTC
 
 # Eksekusi live (opsional). Aktifkan hanya kalau credential ada di .env.
 live:
   enabled: true      # harus true + credential di .env + flag --live
-  max_stake: 1        # USDC per order
+  max_stake: 2        # USDT per order (order Predict minimum 1 USDT)
   max_daily_loss: 25  # blok entry kalau rugi harian tercapai
   max_open_positions: 10
-  auto_redeem: true  # redeem otomatis kemenangan lewat relayer (gasless)
+  auto_redeem: true  # redeem otomatis kemenangan (on-chain, butuh BNB gas)

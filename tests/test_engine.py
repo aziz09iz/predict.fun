@@ -111,7 +111,7 @@ class TestPaperEngine(unittest.TestCase):
         self.assertEqual(self.engine.window_stats(int(time.time()) + 60)["n"], 0)
 
     def test_taker_fee_formula(self):
-        # fee = shares x rate x p x (1-p)  (docs Polymarket, BTC 5m: 0.05)
+        # fee = shares x rate x p x (1-p)  (model taker)
         self.engine.open_position("m1", "Up", 0.50, 10.0, fee_rate=0.05)
         pos = self.engine.position_for("m1")
         # shares 20, 20 * 0.05 * 0.5 * 0.5 = 0.25

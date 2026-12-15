@@ -4,7 +4,7 @@ import argparse
 import time
 
 from .bot import Bot, StrategyRuntime, money
-from .config import DEFAULT_ENV_FILE, load_config, update_env_value
+from .config import load_config
 from .engine import PaperEngine
 from .feeds.price import Candle
 from .models import Market
@@ -132,57 +132,55 @@ def run_live(cfg, tg, args) -> int:
     if not cfg.live_enabled:
         print("⛔ live.enabled masih false di config.yaml - aktifkan dulu.")
         return 2
-    from .live import LiveBroker, LiveEngine, LiveError, LiveLimits, setup_session_key
+    from .live import LiveBroker, LiveEngine, LiveError, LiveLimits
 
     limits = LiveLimits(cfg.live_max_stake, cfg.live_max_daily_loss, cfg.live_max_open_positions)
+    try:
+        broker = LiveBroker(limits)
+    except LiveError as exc:
+        print(f"⛔ live error: {exc}")
+        return 1
 
-    if args.setup_session:
+    if args.live_setup:
+        # Approval (USDT allowance + ERC1155) dikirim on-chain dari wallet;
+        # butuh sedikit BNB untuk gas.
         try:
-            session = setup_session_key()
-        except LiveError as exc:
-            print(f"⛔ setup session gagal: {exc}")
+            steps = broker.builder.get_all_approval_steps()
+            report = broker.builder.run_approvals(steps)
+        except Exception as exc:  # noqa: BLE001 - laporkan error SDK apa adanya
+            print(f"⛔ setup approval gagal: {exc}")
             return 1
-        update_env_value(DEFAULT_ENV_FILE, "LIVE_SESSION_PRIVATE_KEY", session["session_private_key"])
-        print(
-            f"✅ Session key {session['session_address']} diotorisasi "
-            f"(scope {', '.join(session['scopes']) or '-'}, s/d {session['valid_until']}).\n"
-            f"Disimpan di .env sebagai LIVE_SESSION_PRIVATE_KEY."
-        )
+        print(f"✅ Approval Predict selesai: {report}. Jalankan --live untuk mulai.")
         return 0
 
     try:
-        broker = LiveBroker(limits)
         info = broker.preflight()
     except LiveError as exc:
         print(f"⛔ live error: {exc}")
         return 1
 
+    approvals = info.get("approvals_ok")
     print(
-        f"live preflight: wallet={info['address']} saldo={info['collateral_usdc']:.2f} pUSD "
-        f"allowance={info.get('allowance_usdc')} max_stake={info['max_stake']:.2f} ready={info['ready']}"
+        f"live preflight: akun={info['address']} signer={info['signer']} "
+        f"saldo={info['collateral_usdc']:.2f} USDT approvals="
+        f"{'-' if approvals is None else ('ok' if approvals else 'belum')} "
+        f"max_stake={info['max_stake']:.2f} ready={info['ready']}"
     )
     if args.live_check:
         if tg.enabled:
             tg.send(
-                f"✅ <b>Live check</b>\nWallet <code>{info['address']}</code>\n"
-                f"Saldo {info['collateral_usdc']:.2f} pUSD · max stake {info['max_stake']:.2f}\n"
-                f"Allowance: {info.get('allowance_usdc') if info.get('allowance_usdc') is not None else '-'}"
+                f"✅ <b>Live check</b> (Predict)\nAkun <code>{info['address']}</code>\n"
+                f"Signer <code>{info['signer']}</code>\n"
+                f"Saldo {info['collateral_usdc']:.2f} USDT · max stake {info['max_stake']:.2f}\n"
+                f"Approval: {'-' if approvals is None else ('ok' if approvals else 'belum')}"
             )
-        return 0
-
-    if args.live_setup:
-        try:
-            broker.client.setup_trading_approvals()
-        except Exception as exc:  # noqa: BLE001 - laporkan error SDK apa adanya
-            print(f"⛔ setup approval gagal: {exc}")
-            return 1
-        print("✅ Approval trading selesai (gasless). Jalankan --live untuk mulai.")
         return 0
 
     if not info["ready"]:
         print(
-            "⛔ akun belum siap: butuh saldo pUSD dan allowance minimal "
-            f"{limits.max_stake:g}. Deposit pUSD lewat Polymarket UI dulu."
+            "⛔ akun belum siap: butuh saldo USDT dan approval minimal "
+            f"{limits.max_stake:g}. Deposit USDT ke wallet Predict dulu, "
+            "lalu jalankan --live-setup untuk approval."
         )
         return 1
 
@@ -216,8 +214,8 @@ def run_live(cfg, tg, args) -> int:
     )
     tg.send(
         "🚨 <b>LIVE TRADING AKTIF</b>\n"
-        f"Stake {money(stake)} · max {limits.max_stake:g} pUSD\n"
-        f"Max rugi harian {limits.max_daily_loss:g} pUSD\n"
+        f"Stake {money(stake)} · max {limits.max_stake:g} USDT\n"
+        f"Max rugi harian {limits.max_daily_loss:g} USDT\n"
         "Gunakan /pause untuk berhenti buka posisi baru."
     )
     try:
@@ -231,7 +229,7 @@ def run_live(cfg, tg, args) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="btc-updown-paper",
-        description="Paper trading bot BTC Up/Down 5m (Polymarket publik, Bollinger, Telegram)",
+        description="Paper trading bot BTC Up/Down 5m (Predict.fun, Bollinger, Telegram)",
     )
     parser.add_argument("--once", action="store_true", help="jalankan satu siklus live lalu keluar")
     parser.add_argument("--mock", action="store_true", help="simulasi lokal tanpa network")
@@ -239,11 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-telegram", action="store_true", help="matikan notifikasi Telegram")
     parser.add_argument("--test-telegram", action="store_true", help="kirim pesan test Telegram lalu keluar")
     parser.add_argument("--live-check", action="store_true", help="cek credential & saldo akun live")
-    parser.add_argument("--live-setup", action="store_true", help="siapkan approval trading lalu keluar")
-    parser.add_argument(
-        "--setup-session", action="store_true",
-        help="buat & otorisasi session key untuk Deposit Wallet (gasless) lalu keluar",
-    )
+    parser.add_argument("--live-setup", action="store_true", help="siapkan approval trading Predict lalu keluar")
     parser.add_argument("--live", action="store_true", help="eksekusi order nyata (butuh live.enabled)")
     parser.add_argument("--config", default="config.yaml", help="path config.yaml")
     args = parser.parse_args(argv)
@@ -256,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
 
     tg = Telegram("" if args.no_telegram else cfg.telegram_bot_token, cfg.telegram_chat_id)
 
-    if args.live_check or args.live_setup or args.setup_session or args.live:
+    if args.live_check or args.live_setup or args.live:
         return run_live(cfg, tg, args)
 
     if args.test_telegram:

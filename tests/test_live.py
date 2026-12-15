@@ -1,237 +1,281 @@
-"""Unit test lapisan live dengan klien SDK tiruan (tanpa network)."""
+"""Unit test lapisan live Predict dengan builder/klien tiruan (tanpa network)."""
 
 import time
 import unittest
 from decimal import Decimal
 from types import SimpleNamespace
 
+from btc_updown.feeds.http import HttpError
 from btc_updown.live import (
     LiveBroker,
     LiveEngine,
     LiveError,
     LiveLimits,
-    LiveNoFill,
-    ceil_to_tick,
-    fit_order_amounts,
-    floor_to_tick,
-    parse_fill,
-    plan_resting,
-    reject_reason,
+    fit_limit_amounts,
+    from_wei,
+    order_price,
+    quantize_price,
+    to_wei,
 )
 from btc_updown.models import Market
 
-
-def accepted(making="5", taking="10", order_id="oid-1"):
-    return SimpleNamespace(
-        ok=True, order_id=order_id, making_amount=making, taking_amount=taking
-    )
+WEI = 10**18
 
 
-def rejected(code="fok_not_filled", message="order couldn't be fully filled"):
-    return SimpleNamespace(ok=False, code=code, message=message)
+class FakeBuilder:
+    def __init__(self, signature="0xsig"):
+        self.signature = signature
+        self.balances = {"USDT": 50 * WEI}
+        self.approvals_ok = True
+        self.limit_orders = []
+        self.typed = []
+        self.redeemed = []
+
+    def balance_of(self, token="USDT", address=None):
+        return self.balances.get(token, 0)
+
+    def get_all_approval_steps(self):
+        return ["step"]
+
+    def check_approvals(self, steps):
+        return [SimpleNamespace(satisfied=self.approvals_ok) for _ in steps]
+
+    def get_limit_order_amounts(self, data):
+        price = data.price_per_share_wei
+        shares = data.quantity_wei
+        maker = price * shares // WEI
+        return SimpleNamespace(
+            price_per_share=price, maker_amount=maker, taker_amount=shares,
+            last_price=price, slippage_bps=0, amount=shares, is_min_amount_out=False,
+        )
+
+    def build_order(self, strategy, data):
+        self.limit_orders.append({"strategy": strategy, **vars(data)})
+        return SimpleNamespace(strategy=strategy)
+
+    def build_typed_data(self, order, *, is_neg_risk, is_yield_bearing):
+        data = self.limit_orders[-1]
+        message = {
+            "salt": "1",
+            "maker": "0xMAKER",
+            "signer": "0xMAKER",
+            "taker": "0x" + "0" * 40,
+            "tokenId": str(data["token_id"]),
+            "makerAmount": str(data["maker_amount"]),
+            "takerAmount": str(data["taker_amount"]),
+            "expiration": "4102444800",
+            "nonce": "0",
+            "feeRateBps": str(data["fee_rate_bps"]),
+            "side": 0,
+            "signatureType": 0,
+        }
+        self.typed.append(message)
+        return SimpleNamespace(message=message)
+
+    def build_typed_data_hash(self, typed):
+        return "0xhash"
+
+    def sign_typed_data_order(self, typed):
+        return SimpleNamespace(signature=self.signature)
+
+    def sign_predict_account_message(self, message):
+        return "0xaccount-sig"
+
+    def redeem_positions(self, condition_id, index_set, amount=None, **kwargs):
+        self.redeemed.append((condition_id, index_set, kwargs))
+        return SimpleNamespace(success=True, receipt=SimpleNamespace(transactionHash="0xTX"))
 
 
 class FakeClient:
-    def __init__(self, balance=50_000_000, allowances=None, response=None, order=None):
-        self.wallet = "0xABC"
-        self.balance = balance
-        self.allowances = allowances if allowances is not None else {"0xEX": 10**18}
-        self.response = response if response is not None else accepted()
-        self.order = (
-            order if order is not None
-            else {"size_matched": "10", "price": "0.5", "status": "LIVE"}
-        )
+    def __init__(self):
         self.orders = []
-        self.limit_orders = []
-        self.cancelled = []
-        self.redeemed = []
-        self.conditional = {}
+        self.removed = []
+        self.state = {"amountFilled": str(0), "status": "OPEN", "id": "oid-1",
+                      "order": {"makerAmount": str(5 * WEI), "takerAmount": str(10 * WEI)}}
+        self.fail_unauthorized_once = False
+        self.positions_data = []
 
-    def place_limit_order(self, asset_id, price, size, side):
-        self.limit_orders.append(
-            {"asset_id": asset_id, "price": price, "size": size, "side": side}
-        )
-        return SimpleNamespace(ok=True, order_id="lim-1")
+    def auth_message(self):
+        return "login message"
 
-    def cancel_order(self, order_id):
-        self.cancelled.append(order_id)
-        return {}
+    def login(self, signer, message, signature):
+        return "jwt-token"
 
-    def get_balance_allowance(self, asset_type, asset_id=None):
-        if asset_type == "COLLATERAL":
-            return SimpleNamespace(balance=self.balance, allowances=self.allowances)
-        return SimpleNamespace(balance=self.conditional.get(asset_id, 0), allowances={})
-
-    def get_order_book(self, asset_id):
-        level = SimpleNamespace(price="0.55", size="100")
-        return SimpleNamespace(asks=[level])
-
-    def place_market_order(self, asset_id, side, amount, max_price, order_type):
-        self.orders.append(
-            {"asset_id": asset_id, "side": side, "amount": amount,
-             "max_price": max_price, "order_type": order_type}
-        )
-        return self.response
-
-    def get_order(self, order_id):
-        return SimpleNamespace(**self.order) if isinstance(self.order, dict) else self.order
-
-    def cancel_all(self):
-        return {"canceled": []}
-
-    def redeem_positions(self, **kwargs):
-        self.redeemed.append(kwargs)
-        return SimpleNamespace(wait=lambda: "0xTX")
-
-
-class FakeMarkets:
     def fetch_market(self, slug):
-        return Market(slug=slug, condition_id="0xcond", outcomes=["Up", "Down"], token_ids=["11", "22"])
-
-
-class TestParseFill(unittest.TestCase):
-    def test_sdk_accepted_order(self):
-        # SDK mengembalikan satuan token, bukan satuan dasar 6 desimal.
-        self.assertEqual(parse_fill(accepted()), (5.0, 10.0))
-        self.assertEqual(parse_fill(accepted(making="1.0445", taking="9.0909")), (1.0445, 9.0909))
-
-    def test_raw_dict(self):
-        self.assertEqual(
-            parse_fill({"status": "matched", "makingAmount": "5000000", "takingAmount": "10000000"}),
-            (5.0, 10.0),
+        return Market(
+            slug=slug, condition_id="0xcond", outcomes=["Up", "Down"],
+            token_ids=["11", "22"], venue_id="99", fee_rate_bps=200,
         )
 
-    def test_not_filled(self):
-        self.assertIsNone(parse_fill({"status": "live"}))
-        self.assertIsNone(parse_fill({}))
-        self.assertIsNone(parse_fill("bukan dict"))
-        self.assertIsNone(parse_fill(accepted(making="0", taking="0")))
-        self.assertIsNone(parse_fill(rejected()))
+    def create_order(self, payload, jwt):
+        if self.fail_unauthorized_once:
+            self.fail_unauthorized_once = False
+            raise HttpError(401, "orders", "unauthorized")
+        self.orders.append({"payload": payload, "jwt": jwt})
+        return {"orderId": "oid-1", "orderHash": "0xhash"}
 
-    def test_reject_reason(self):
-        self.assertIn("fok_not_filled", reject_reason(rejected()))
+    def order_by_hash(self, order_hash, jwt):
+        return dict(self.state)
 
+    def remove_orders(self, ids, jwt):
+        self.removed.append(ids)
+        return {"removed": ids}
 
-class TestFitOrderAmounts(unittest.TestCase):
-    def test_finds_pair_with_taker_at_most_4_decimals(self):
-        amount, price = fit_order_amounts(1.0, 0.60, 0.505, 0.001)
-        self.assertLessEqual(amount, 1.0)
-        self.assertGreaterEqual(price, 0.505)
-        self.assertLessEqual(price, 0.60)
-        taker = Decimal(str(amount)) / Decimal(str(price))
-        self.assertEqual(taker, taker.quantize(Decimal("0.0001")))
-
-    def test_keeps_pair_that_is_already_valid(self):
-        self.assertEqual(fit_order_amounts(1.0, 0.5, 0.4, 0.001), (1.0, 0.5))
-
-    def test_prefers_highest_price(self):
-        # 1.00 @ 0.60 tidak valid; lebih baik 0.99 @ 0.60 daripada 1.00 @ 0.50.
-        amount, price = fit_order_amounts(1.0, 0.60, 0.435, 0.001)
-        self.assertAlmostEqual(price, 0.60)
-        self.assertAlmostEqual(amount, 0.99)
+    def positions(self, address, first=100, include_lost=True):
+        return self.positions_data
 
 
-class TestPlanResting(unittest.TestCase):
-    def test_size_keeps_maker_at_2_decimals(self):
-        size, price = plan_resting(1.0, 0.6, 0.435, 0.001)
-        self.assertAlmostEqual(price, 0.6)
-        self.assertAlmostEqual(size, 1.65)
-        maker = Decimal(str(size)) * Decimal(str(price))
-        self.assertEqual(maker, maker.quantize(Decimal("0.01")))
+class TestHelpers(unittest.TestCase):
+    def test_quantize_price_floors_to_market_precision(self):
+        self.assertEqual(quantize_price(0.599, 2), Decimal("0.59"))
+        self.assertEqual(quantize_price(0.599, 3), Decimal("0.599"))
+        self.assertEqual(quantize_price(0.6, 2), Decimal("0.6"))
+
+    def test_fit_limit_amounts_respects_stake(self):
+        price, shares = fit_limit_amounts(5.0, 0.55, 2)
+        self.assertEqual(str(price), "0.55")
+        self.assertEqual(str(shares), "9.09")
+        self.assertLessEqual(float(price * shares), 5.0)
+
+    def test_fit_rejects_below_minimum_value(self):
+        with self.assertRaises(LiveError):
+            fit_limit_amounts(1.0, 0.55, 2)
+
+    def test_fit_rejects_invalid_price(self):
+        with self.assertRaises(LiveError):
+            fit_limit_amounts(5.0, 1.0, 2)
+
+    def test_wei_roundtrip(self):
+        self.assertEqual(to_wei(1.5), 15 * 10**17)
+        self.assertAlmostEqual(from_wei(str(15 * 10**17)), 1.5)
+        self.assertEqual(from_wei(None), 0.0)
+
+    def test_order_price(self):
+        self.assertAlmostEqual(
+            order_price({"makerAmount": str(5 * WEI), "takerAmount": str(10 * WEI)}), 0.5
+        )
+        self.assertEqual(order_price({}), 0.0)
 
 
-class TestFloorToTick(unittest.TestCase):
-    def test_rounds_down(self):
-        self.assertAlmostEqual(floor_to_tick(0.556), 0.55)
-        self.assertAlmostEqual(floor_to_tick(0.55), 0.55)
-        self.assertAlmostEqual(floor_to_tick(0.55000000001), 0.55)
+class TestOrderSigning(unittest.TestCase):
+    def test_order_hash_matches_predict_doc_vector(self):
+        """Vektor resmi docs.predict.fun/resources/order-signing."""
+        from eth_account import Account
+        from predict_sdk import (
+            BuildOrderInput, ChainId, OrderBuilder, OrderBuilderOptions, Side,
+        )
 
-    def test_finer_tick(self):
-        self.assertAlmostEqual(floor_to_tick(0.5559, 0.001), 0.555)
+        builder = OrderBuilder.make(
+            ChainId.BNB_MAINNET,
+            Account.create(),
+            OrderBuilderOptions(generate_salt=lambda: "123456789"),
+        )
+        order = builder.build_order(
+            "LIMIT",
+            BuildOrderInput(
+                side=Side.BUY,
+                token_id="1000000000000000000",
+                maker_amount="4000000000000000000",
+                taker_amount="10000000000000000000",
+                fee_rate_bps="200",
+                maker="0x1111111111111111111111111111111111111111",
+                signer="0x1111111111111111111111111111111111111111",
+            ),
+        )
+        typed = builder.build_typed_data(order, is_neg_risk=False, is_yield_bearing=False)
+        self.assertEqual(
+            builder.build_typed_data_hash(typed),
+            "0xe6a0edf257e9904e5fd4a1b8fdc3dd092e8789c4fa596ff6275097515ee4fd34",
+        )
 
-    def test_ceil_never_undercuts_ask(self):
-        self.assertAlmostEqual(ceil_to_tick(0.5499999), 0.55)
-        self.assertAlmostEqual(ceil_to_tick(0.55), 0.55)
-        self.assertAlmostEqual(ceil_to_tick(0.551), 0.56)
+
+class TestPredictAuth(unittest.TestCase):
+    def test_jwt_is_cached(self):
+        broker = LiveBroker(
+            LiveLimits(), client=FakeClient(), builder=FakeBuilder(),
+            private_key="0x" + "11" * 32,
+        )
+        calls = []
+        broker.client.login = lambda *a: calls.append(a) or "jwt"
+        broker.auth.token = ""
+        first = broker.jwt()
+        second = broker.jwt()
+        self.assertEqual(first, second)
+        self.assertEqual(len(calls), 1)
+
+    def test_jwt_uses_predict_account_signature(self):
+        broker = LiveBroker(
+            LiveLimits(), client=FakeClient(), builder=FakeBuilder(),
+            private_key="0x" + "11" * 32, predict_account="0xACCOUNT",
+        )
+        captured = {}
+        broker.client.login = lambda signer, message, sig: captured.update(
+            signer=signer, sig=sig
+        ) or "jwt"
+        broker.jwt()
+        self.assertEqual(captured["signer"], "0xACCOUNT")
+        self.assertEqual(captured["sig"], "0xaccount-sig")
 
 
 class TestLiveBroker(unittest.TestCase):
     def setUp(self):
         self.client = FakeClient()
+        self.builder = FakeBuilder()
         self.broker = LiveBroker(
-            LiveLimits(max_stake=5), client=self.client, market_client=FakeMarkets()
+            LiveLimits(max_stake=5), client=self.client, builder=self.builder,
+            private_key="0x" + "11" * 32,
         )
 
     def test_preflight(self):
         info = self.broker.preflight()
-        self.assertEqual(info["address"], "0xABC")
         self.assertAlmostEqual(info["collateral_usdc"], 50.0)
+        self.assertTrue(info["approvals_ok"])
         self.assertTrue(info["ready"])
 
-    def test_preflight_not_ready_without_balance(self):
-        broker = LiveBroker(LiveLimits(max_stake=5), client=FakeClient(balance=1_000_000))
-        self.assertFalse(broker.preflight()["ready"])
+    def test_preflight_not_ready_without_approval(self):
+        self.builder.approvals_ok = False
+        self.assertFalse(self.broker.preflight()["ready"])
+
+    def test_buy_sends_signed_limit_order(self):
+        market = self.client.fetch_market("m1")
+        info = self.broker.buy(market, "11", 5.0, 0.55)
+        self.assertEqual(info["order_hash"], "0xhash")
+        sent = self.client.orders[-1]
+        order = sent["payload"]["data"]["order"]
+        self.assertEqual(order["tokenId"], "11")
+        self.assertEqual(order["signature"], "0xsig")
+        self.assertEqual(order["hash"], "0xhash")
+        self.assertEqual(sent["payload"]["data"]["strategy"], "LIMIT")
+        self.assertEqual(sent["payload"]["data"]["pricePerShare"], str(55 * 10**16))
 
     def test_buy_respects_max_stake(self):
         with self.assertRaises(LiveError):
-            self.broker.buy("11", 6.0, 0.5)
+            self.broker.buy(self.client.fetch_market("m1"), "11", 6.0, 0.5)
 
-    def test_buy_rejects_invalid_price(self):
+    def test_buy_retries_after_401(self):
+        self.client.fail_unauthorized_once = True
+        info = self.broker.buy(self.client.fetch_market("m1"), "11", 5.0, 0.55)
+        self.assertEqual(info["order_hash"], "0xhash")
+        self.assertEqual(len(self.client.orders), 1)
+
+    def test_buy_rejection_raises_live_error(self):
+        def reject(payload, jwt):
+            raise HttpError(400, "orders", '{"error": "create_order_min_order_value_not_met"}')
+
+        self.client.create_order = reject
         with self.assertRaises(LiveError):
-            self.broker.buy("11", 1.0, 1.0)
+            self.broker.buy(self.client.fetch_market("m1"), "11", 5.0, 0.55)
 
-    def test_best_ask_floors_to_tick(self):
-        class Book(FakeClient):
-            def get_order_book(self, asset_id):
-                level = SimpleNamespace(price="0.556", size="10")
-                return SimpleNamespace(asks=[level], tick_size="0.01")
+    def test_order_state_maps_wei(self):
+        state = self.broker.order_state("0xhash")
+        self.assertEqual(state["matched"], 0.0)
+        self.assertAlmostEqual(state["price"], 0.5)
+        self.assertEqual(state["status"], "OPEN")
+        self.assertEqual(state["order_id"], "oid-1")
 
-        broker = LiveBroker(LiveLimits(), client=Book(), market_client=FakeMarkets())
-        self.assertAlmostEqual(broker.best_ask("11"), 0.55)
-
-    def test_buy_rounds_max_price_up(self):
-        self.broker.buy("11", 1.0, 0.5499999)
-        self.assertAlmostEqual(self.client.orders[-1]["max_price"], 0.55)
-
-    def test_buy_fits_amounts_on_fine_tick(self):
-        # Tick 0.001: SDK akan membulatkan taker ke 5 desimal; amount disesuaikan.
-        self.broker.buy("11", 1.0, 0.60, floor_price=0.505, tick=0.001)
-        sent = self.client.orders[-1]
-        self.assertLessEqual(sent["amount"], 1.0)
-        self.assertGreaterEqual(sent["max_price"], 0.505)
-        taker = Decimal(str(sent["amount"])) / Decimal(str(sent["max_price"]))
-        self.assertEqual(taker, taker.quantize(Decimal("0.0001")))
-
-    def test_buy_keeps_amount_on_coarse_tick(self):
-        self.broker.buy("11", 1.0, 0.60, floor_price=0.505, tick=0.01)
-        self.assertEqual(self.client.orders[-1]["amount"], 1.0)
-
-    def test_no_match_is_classified_as_no_fill(self):
-        from polymarket import PolymarketError
-
-        class NoMatch(FakeClient):
-            def place_market_order(self, **kw):
-                raise PolymarketError(
-                    "no orders found to match with FAK order. FAK orders are "
-                    "partially filled or killed if no match is found."
-                )
-
-        broker = LiveBroker(LiveLimits(), client=NoMatch())
-        with self.assertRaises(LiveNoFill):
-            broker.buy("11", 1.0, 0.55)
-
-    def test_buy_places_order(self):
-        self.broker.buy("11", 2.0, 0.55)
-        sent = self.client.orders[-1]
-        self.assertEqual(sent["asset_id"], "11")
-        self.assertEqual(sent["side"], "BUY")
-        self.assertEqual(sent["amount"], 2.0)
-        self.assertEqual(sent["order_type"], "FAK")
-
-    def test_buy_rejected_raises(self):
-        broker = LiveBroker(LiveLimits(), client=FakeClient(response=rejected()))
-        with self.assertRaises(LiveError):
-            broker.buy("11", 1.0, 0.5)
+    def test_cancel_resolves_order_id(self):
+        self.broker.cancel_order("0xhash")
+        self.assertEqual(self.client.removed, [["oid-1"]])
 
     def test_token_for(self):
         self.assertEqual(self.broker.token_for("m1", "Up"), "11")
@@ -239,228 +283,142 @@ class TestLiveBroker(unittest.TestCase):
 
 
 class TestLiveEngine(unittest.TestCase):
-    def make(self, client=None, limits=None, auto_redeem=False):
-        client = client or FakeClient()
+    def make(self, limits=None, auto_redeem=False):
+        client = FakeClient()
+        builder = FakeBuilder()
         limits = limits or LiveLimits(max_stake=5)
-        broker = LiveBroker(limits, client=client, market_client=FakeMarkets())
+        broker = LiveBroker(limits, client=client, builder=builder, private_key="0x" + "11" * 32)
         engine = LiveEngine(broker, ":memory:", 100.0, "L", limits, auto_redeem=auto_redeem)
-        return client, engine
+        return client, builder, engine
 
     def test_entry_stake_is_capped(self):
-        # Regresi: stake paper 10 tidak boleh memblokir akun live berbatas 1.
-        _client, engine = self.make(limits=LiveLimits(max_stake=1))
+        _c, _b, engine = self.make(limits=LiveLimits(max_stake=1))
         self.assertEqual(engine.entry_stake(10.0), 1.0)
         self.assertEqual(engine.entry_stake(0.5), 0.5)
 
-    def test_records_actual_fill(self):
-        _client, engine = self.make()
-        pid = engine.open_position("m1", "Up", 0.55, 5.0)
+    def test_open_position_places_resting_limit(self):
+        client, _b, engine = self.make()
+        pid = engine.open_position("m1", "Up", 0.55, 5.0, token="11", market=client.fetch_market("m1"))
         self.assertIsNotNone(pid)
         pos = engine.position_for("m1")
-        self.assertEqual(pos["status"], "OPEN")
-        self.assertAlmostEqual(pos["shares"], 10.0)
-        self.assertAlmostEqual(pos["odds"], 0.5)
-        self.assertAlmostEqual(engine.balance(), 95.0)
+        self.assertEqual(pos["status"], "RESTING")
+        self.assertEqual(pos["order_id"], "0xhash")
 
     def test_no_second_position_same_market(self):
-        _client, engine = self.make()
-        engine.open_position("m1", "Up", 0.55, 5.0)
-        self.assertIsNone(engine.open_position("m1", "Up", 0.55, 5.0))
+        client, _b, engine = self.make()
+        engine.open_position("m1", "Up", 0.55, 5.0, token="11", market=client.fetch_market("m1"))
+        self.assertIsNone(
+            engine.open_position("m1", "Up", 0.55, 5.0, token="11", market=client.fetch_market("m1"))
+        )
+
+    def test_resting_fill_recorded(self):
+        client, _b, engine = self.make()
+        engine.open_position("m1", "Up", 0.55, 5.0, token="11", market=client.fetch_market("m1"))
+        client.state = {
+            "amountFilled": str(9 * WEI), "status": "OPEN", "id": "oid-1",
+            "order": {"makerAmount": str(5 * WEI), "takerAmount": str(10 * WEI)},
+        }
+        events = engine.sync_resting(fee_rate=0.02, fee_model="predict")
+        self.assertEqual(events[0]["type"], "filled")
+        pos = engine.position_for("m1")
+        self.assertEqual(pos["status"], "OPEN")
+        self.assertAlmostEqual(pos["shares"], 9.0)
+        self.assertAlmostEqual(pos["odds"], 0.5)
+        expected_fee = 9.0 * 0.02 * 0.5
+        self.assertAlmostEqual(pos["fee"], expected_fee, places=6)
+        self.assertEqual(client.removed, [["oid-1"]])
+
+    def test_resting_cancelled_at_cutoff(self):
+        client, _b, engine = self.make()
+        slug = f"btc-updown-5m-{int(time.time()) - 400}"
+        engine.open_position(slug, "Up", 0.55, 5.0, token="11", market=client.fetch_market(slug))
+        events = engine.sync_resting(cutoff_seconds=30)
+        self.assertEqual(events[0]["type"], "cancelled")
+        self.assertEqual(engine.position_for(slug)["status"], "FAILED")
+
+    def test_failed_order_marks_failed(self):
+        client, builder, engine = self.make()
+
+        def boom(order, *, is_neg_risk, is_yield_bearing):
+            raise RuntimeError("exchange down")
+
+        builder.build_typed_data = boom
+        with self.assertRaises(RuntimeError):
+            engine.open_position("m1", "Up", 0.55, 5.0, token="11", market=client.fetch_market("m1"))
+        self.assertEqual(engine.position_for("m1")["status"], "FAILED")
 
     def test_max_open_positions(self):
-        _client, engine = self.make(limits=LiveLimits(max_stake=5, max_open_positions=1))
-        engine.open_position("m1", "Up", 0.55, 5.0)
+        client, _b, engine = self.make(limits=LiveLimits(max_stake=5, max_open_positions=1))
+        engine.open_position("m1", "Up", 0.55, 5.0, token="11", market=client.fetch_market("m1"))
         with self.assertRaises(ValueError):
-            engine.open_position("m2", "Up", 0.55, 5.0)
+            engine.open_position("m2", "Up", 0.55, 5.0, token="11", market=client.fetch_market("m2"))
+
+    def fill(self, client, engine):
+        client.state = {
+            "amountFilled": str(10 * WEI), "status": "OPEN", "id": "oid-1",
+            "order": {"makerAmount": str(5 * WEI), "takerAmount": str(10 * WEI)},
+        }
+        engine.sync_resting()
 
     def test_daily_loss_limit_blocks(self):
-        _client, engine = self.make(limits=LiveLimits(max_stake=5, max_daily_loss=3))
-        engine.open_position("m1", "Up", 0.5, 5.0)
+        client, _b, engine = self.make(limits=LiveLimits(max_stake=5, max_daily_loss=3))
+        engine.open_position("m1", "Up", 0.5, 5.0, token="11", market=client.fetch_market("m1"))
+        self.fill(client, engine)
         engine.settle("m1", "Down")
         self.assertLessEqual(engine.daily_stats(1)[0]["pnl"], -5)
         with self.assertRaises(ValueError):
-            engine.open_position("m2", "Up", 0.5, 5.0)
+            engine.open_position("m2", "Up", 0.5, 5.0, token="11", market=client.fetch_market("m2"))
 
-    def test_reconcile_matches_onchain_shares(self):
-        client, engine = self.make()
-        engine.open_position("m1", "Up", 0.5, 5.0)
-        client.conditional["11"] = 10_000_000
+    def test_redeem_disabled_by_default(self):
+        client, _b, engine = self.make()
+        self.assertIsNone(engine.redeem(client.fetch_market("m1")))
+
+    def test_redeem_winning_position(self):
+        client, builder, engine = self.make(auto_redeem=True)
+        engine.open_position("m1", "Up", 0.5, 5.0, token="11", market=client.fetch_market("m1"))
+        self.fill(client, engine)
+        engine.settle("m1", "Up")
+        market = client.fetch_market("m1")
+        market.resolved_outcome = "Up"
+        market.is_neg_risk = False
+        market.is_yield_bearing = False
+        out = engine.redeem(market)
+        self.assertEqual(out["status"], "sent")
+        self.assertEqual(builder.redeemed[0][:2], ("0xcond", 1))
+
+    def test_redeem_skips_lost_position(self):
+        client, builder, engine = self.make(auto_redeem=True)
+        engine.open_position("m1", "Up", 0.5, 5.0, token="11", market=client.fetch_market("m1"))
+        self.fill(client, engine)
+        engine.settle("m1", "Down")
+        market = client.fetch_market("m1")
+        market.resolved_outcome = "Down"
+        self.assertIsNone(engine.redeem(market))
+        self.assertEqual(builder.redeemed, [])
+
+    def test_reconcile_matches_positions(self):
+        client, _b, engine = self.make()
+        engine.open_position("m1", "Up", 0.5, 5.0, token="11", market=client.fetch_market("m1"))
+        client.state["amountFilled"] = str(10 * WEI)
+        engine.sync_resting()
+        client.positions_data = [
+            {"market": {"slug": "m1"}, "outcome": {"indexSet": 1}, "amount": str(10 * WEI)},
+        ]
         info = engine.reconcile()
         self.assertEqual(info["checked"], 1)
         self.assertEqual(info["mismatches"], [])
 
     def test_reconcile_detects_mismatch(self):
-        client, engine = self.make()
-        engine.open_position("m1", "Up", 0.5, 5.0)
-        client.conditional["11"] = 7_000_000
+        client, _b, engine = self.make()
+        engine.open_position("m1", "Up", 0.5, 5.0, token="11", market=client.fetch_market("m1"))
+        client.state["amountFilled"] = str(10 * WEI)
+        engine.sync_resting()
+        client.positions_data = [
+            {"market": {"slug": "m1"}, "outcome": {"indexSet": 1}, "amount": str(7 * WEI)},
+        ]
         info = engine.reconcile()
         self.assertEqual(len(info["mismatches"]), 1)
         self.assertAlmostEqual(info["mismatches"][0]["onchain"], 7.0)
-
-    def test_redeem_disabled_by_default(self):
-        _client, engine = self.make()
-        self.assertIsNone(engine.redeem(FakeMarkets().fetch_market("m1")))
-
-    def test_redeem_via_sdk_uses_winning_position_id(self):
-        client, engine = self.make(auto_redeem=True)
-        engine.open_position("m1", "Up", 0.5, 5.0)
-        engine.settle("m1", "Up")
-        market = FakeMarkets().fetch_market("m1")
-        market.resolved_outcome = "Up"
-        out = engine.redeem(market)
-        self.assertEqual(out["status"], "sent")
-        self.assertEqual(client.redeemed, [{"position_id": "11"}])
-
-    def test_redeem_already_auto_redeemed_is_quiet(self):
-        from polymarket import UserInputError
-
-        class NoBalance(FakeClient):
-            def redeem_positions(self, **kw):
-                raise UserInputError("Position has no balance to redeem")
-
-        client, engine = self.make(client=NoBalance(), auto_redeem=True)
-        engine.open_position("m1", "Up", 0.5, 5.0)
-        engine.settle("m1", "Up")
-        market = FakeMarkets().fetch_market("m1")
-        market.resolved_outcome = "Up"
-        out = engine.redeem(market)
-        self.assertEqual(out["status"], "nothing-to-redeem")
-
-    def test_fee_formula_when_balance_read_is_stale(self):
-        _client, engine = self.make()
-        engine.open_position("m1", "Up", 0.5, 5.0, fee_rate=0.05)
-        pos = engine.position_for("m1")
-        expected = pos["shares"] * 0.05 * pos["odds"] * (1 - pos["odds"])
-        self.assertAlmostEqual(pos["fee"], expected, places=6)
-
-    def test_redeem_skips_lost_position(self):
-        client, engine = self.make(auto_redeem=True)
-        engine.open_position("m1", "Up", 0.5, 5.0)
-        engine.settle("m1", "Down")
-        market = FakeMarkets().fetch_market("m1")
-        market.resolved_outcome = "Down"
-        self.assertIsNone(engine.redeem(market))
-        self.assertEqual(client.redeemed, [])
-
-    def test_failed_order_can_retry_same_market(self):
-        client = FakeClient(response=rejected())
-        _c, engine = self.make(client=client)
-        with self.assertRaises(LiveError):
-            engine.open_position("m1", "Up", 0.55, 5.0)
-        self.assertEqual(engine.position_for("m1")["status"], "FAILED")
-        client.response = accepted()
-        self.assertIsNotNone(engine.open_position("m1", "Up", 0.55, 5.0))
-        self.assertEqual(engine.position_for("m1")["status"], "OPEN")
-
-    def test_orders_at_strategy_cap(self):
-        # max_price order = batas strategi, bukan ask yang diamati.
-        client, engine = self.make()
-        engine.open_position("m1", "Up", 0.55, 5.0, max_price=0.60)
-        self.assertAlmostEqual(client.orders[-1]["max_price"], 0.60)
-
-    def test_cap_is_clamped_below_one(self):
-        client, engine = self.make()
-        engine.open_position("m1", "Up", 0.55, 5.0, max_price=1.01)
-        self.assertAlmostEqual(client.orders[-1]["max_price"], 0.99)
-
-    def test_uses_token_from_bot(self):
-        class NoGamma(FakeMarkets):
-            def fetch_market(self, slug):
-                raise AssertionError("token_for tidak boleh dipanggil")
-
-        client = FakeClient()
-        broker = LiveBroker(LiveLimits(max_stake=5), client=client, market_client=NoGamma())
-        engine = LiveEngine(broker, ":memory:", 100.0, "L", broker.limits)
-        engine.open_position("m1", "Up", 0.55, 5.0, token="22")
-        self.assertEqual(client.orders[-1]["asset_id"], "22")
-
-    def test_no_fill_marks_failed_when_resting_fails(self):
-        class NoBook(FakeClient):
-            def place_market_order(self, **kw):
-                raise LiveNoFill("no orders found to match")
-
-            def place_limit_order(self, **kw):
-                raise LiveError("limit ditolak")
-
-        _c, engine = self.make(client=NoBook())
-        with self.assertRaises(LiveNoFill):
-            engine.open_position("m1", "Up", 0.55, 5.0, max_price=0.60)
-        self.assertEqual(engine.position_for("m1")["status"], "FAILED")
-
-    def test_resting_limit_placed_when_fak_no_fill(self):
-        class NoBook(FakeClient):
-            def place_market_order(self, **kw):
-                raise LiveNoFill("no match")
-
-        client = NoBook()
-        _c, engine = self.make(client=client)
-        pid = engine.open_position("m1", "Up", 0.5, 1.0, max_price=0.6, tick=0.001)
-        self.assertIsNotNone(pid)
-        pos = engine.position_for("m1")
-        self.assertEqual(pos["status"], "RESTING")
-        self.assertEqual(pos["order_id"], "lim-1")
-        self.assertAlmostEqual(client.limit_orders[-1]["size"], 1.65)
-        self.assertAlmostEqual(client.limit_orders[-1]["price"], 0.6)
-
-    def test_resting_fill_recorded(self):
-        class NoBook(FakeClient):
-            def place_market_order(self, **kw):
-                raise LiveNoFill("no match")
-
-        client = NoBook()
-        _c, engine = self.make(client=client)
-        engine.open_position("m1", "Up", 0.5, 1.0, max_price=0.6, tick=0.001)
-        client.order = {"size_matched": "1.65", "price": "0.6", "status": "LIVE"}
-        events = engine.sync_resting()
-        self.assertEqual(events[0]["type"], "filled")
-        pos = engine.position_for("m1")
-        self.assertEqual(pos["status"], "OPEN")
-        self.assertAlmostEqual(pos["shares"], 1.65)
-        self.assertIn("lim-1", client.cancelled)
-
-    def test_resting_cancelled_at_cutoff(self):
-        class NoBook(FakeClient):
-            def place_market_order(self, **kw):
-                raise LiveNoFill("no match")
-
-        slug = f"btc-updown-5m-{int(time.time()) - 400}"
-        client = NoBook()
-        _c, engine = self.make(client=client)
-        engine.open_position(slug, "Up", 0.5, 1.0, max_price=0.6, tick=0.001)
-        client.order = {"size_matched": "0", "price": "0.6", "status": "LIVE"}
-        events = engine.sync_resting(cutoff_seconds=30)
-        self.assertEqual(events[0]["type"], "cancelled")
-        self.assertEqual(engine.position_for(slug)["status"], "FAILED")
-
-    def test_unverified_fill_keeps_row_for_reconcile(self):
-        client = FakeClient(
-            response=SimpleNamespace(ok=True, order_id="x", making_amount=None, taking_amount=None)
-        )
-        client.order = {"size_matched": "0", "price": "0"}
-        _c, engine = self.make(client=client)
-        with self.assertRaises(ValueError):
-            engine.open_position("m1", "Up", 0.55, 5.0)
-        self.assertEqual(engine.position_for("m1")["status"], "UNVERIFIED")
-
-    def test_fill_from_order_fallback(self):
-        client = FakeClient(
-            response=SimpleNamespace(ok=True, order_id="x", making_amount=None, taking_amount=None)
-        )
-        client.order = {"size_matched": "10", "price": "0.5"}
-        _c, engine = self.make(client=client)
-        pid = engine.open_position("m1", "Up", 0.55, 5.0)
-        self.assertIsNotNone(pid)
-        self.assertAlmostEqual(engine.position_for("m1")["shares"], 10.0)
-
-    def test_failed_order_marks_failed(self):
-        class Boom(FakeClient):
-            def place_market_order(self, **kw):
-                raise RuntimeError("clob down")
-
-        _c, engine = self.make(client=Boom())
-        with self.assertRaises(RuntimeError):
-            engine.open_position("m1", "Up", 0.55, 5.0)
-        self.assertEqual(engine.position_for("m1")["status"], "FAILED")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ class Candle:
 
 @dataclass
 class Market:
-    """Market crypto Up/Down dari Polymarket Gamma."""
+    """Market Up/Down dari venue (Predict.fun series btc-updown-5m)."""
 
     slug: str
     condition_id: str = ""
@@ -36,12 +36,18 @@ class Market:
     outcome_prices: list[float] = field(default_factory=list)
     best_bid: float | None = None
     best_ask: float | None = None
-    tick_size: float | None = None
     start_ts: int = 0
     end_ts: int = 0
     active: bool = False
     closed: bool = False
     resolved_outcome: str | None = None
+    venue_id: str = ""  # id market di venue (mis. Predict market id)
+    # Field khusus eksekusi live (Predict):
+    fee_rate_bps: int = 0
+    is_neg_risk: bool = False
+    is_yield_bearing: bool = False
+    decimal_precision: int = 2
+    trading_status: str = ""
 
     def token_for(self, side: str) -> str | None:
         try:

@@ -120,15 +120,6 @@ class TestConfigYaml(unittest.TestCase):
         self.assertEqual(cfg.stake, 10.0)
         self.assertIsInstance(cfg, Config)
 
-    def test_update_env_value_updates_and_appends(self):
-        from btc_updown.config import update_env_value
-
-        env = Path(self.tmp.name) / ".env"
-        env.write_text("# komentar\nA=1\nB=2\n")
-        update_env_value(env, "B", "9")
-        update_env_value(env, "C", "3")
-        self.assertEqual(env.read_text(), "# komentar\nA=1\nB=9\nC=3\n")
-
 
 if __name__ == "__main__":
     unittest.main()

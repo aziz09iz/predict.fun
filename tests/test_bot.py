@@ -85,7 +85,7 @@ class TestBotFlow(unittest.TestCase):
     def engine(self):
         return self.runtime.engine
 
-    def test_settle_skips_gamma_before_market_end(self):
+    def test_settle_skips_market_before_end(self):
         start = (int(time.time()) // 300 + 2) * 300  # market yang belum berakhir
         market = make_market(
             slug=f"btc-updown-5m-{start}", start_ts=start, end_ts=start + 300
@@ -108,8 +108,8 @@ class TestBotFlow(unittest.TestCase):
         self.assertIsNotNone(pos)
         self.assertEqual(pos["side"], "Up")
         self.assertEqual(pos["status"], "OPEN")
-        # stake 10 @ 0.55 + fee taker resmi 0.05: shares x 0.05 x 0.55 x 0.45
-        fee = round((10.0 / 0.55) * 0.05 * 0.55 * 0.45, 5)
+        # stake 10 @ 0.55 + fee taker Predict.fun 0.02: shares x 0.02 x min(p, 1-p)
+        fee = round((10.0 / 0.55) * 0.02 * min(0.55, 0.45), 5)
         self.assertAlmostEqual(pos["fee"], fee, places=5)
         self.assertAlmostEqual(self.engine.balance(), 990.0 - fee)
 
@@ -251,31 +251,10 @@ class TestBotFlow(unittest.TestCase):
         self.assertEqual(bot.cfg.poll_seconds, Config().poll_seconds)
         self.assertEqual(len(self.tg.messages), 3)  # tiga balasan error
 
-    def test_signal_alert_toggle(self):
-        bot = self.make_bot(make_market(), {"Up": 0.55, "Down": 0.45})
-        bot.cfg.signal_alerts = False
-        bot.tick()
-        self.assertFalse(any("SIGNAL" in m for m in self.tg.messages))
-
-    def test_signal_alert_sent_once_per_market(self):
-        bot = self.make_bot(make_market(), {"Up": 0.55, "Down": 0.45})
-        bot.cfg.signal_alerts = True
-        bot.tick()
-        bot.tick()
-        signals = [m for m in self.tg.messages if "SIGNAL" in m]
-        self.assertEqual(len(signals), 1)
-
-    def test_daily_and_signal_text(self):
+    def test_daily_text(self):
         bot = self.make_bot(make_market(), {"Up": 0.55, "Down": 0.45})
         bot.tick()
         self.assertIn("Daily PnL", bot.daily_text(7))
-        self.assertIn("Signal alerts", bot.signal_text())
-
-    def test_signal_setting_from_command(self):
-        bot = self.make_bot(make_market(), {"Up": 0.55, "Down": 0.45})
-        bot.cfg.signal_alerts = False
-        bot.apply_setting("signal", "on")
-        self.assertTrue(bot.cfg.signal_alerts)
 
     def test_disabled_strategy_does_not_enter(self):
         market = make_market()

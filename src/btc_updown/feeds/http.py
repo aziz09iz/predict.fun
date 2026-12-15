@@ -120,6 +120,21 @@ def post_json(url: str, payload: dict, headers: dict | None = None,
     )
 
 
+def request_json(method: str, url: str, payload: dict | None = None,
+                 params: dict | None = None, headers: dict | None = None,
+                 timeout: float = 20, retries: int = 1):
+    """Request JSON generik (GET/POST/DELETE) untuk API yang butuh header auth."""
+    return json.loads(
+        _request(
+            method, url,
+            params=params,
+            json_body=payload,
+            headers={"Content-Type": "application/json", **(headers or {})} if payload is not None else headers,
+            timeout=timeout, retries=retries,
+        )
+    )
+
+
 def post_form(url: str, fields: dict, timeout: float = 20, retries: int = 1):
     return json.loads(
         _request(

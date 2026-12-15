@@ -13,10 +13,10 @@ from .config import (
     update_yaml_scalar,
 )
 from .engine import PaperEngine
-from .feeds.polymarket import (
+from .feeds.predictfun import (
     MARKET_INTERVAL_SECONDS,
-    ClobOdds,
-    PolymarketClient,
+    PredictFunClient,
+    PredictOdds,
     market_slug,
 )
 from .feeds.price import PriceFeed
@@ -91,7 +91,6 @@ SETTABLE: dict[str, tuple[str, str, type, object]] = {
     "notify": ("notify_level", "notifications.level", str, lambda v: v in NOTIFY_LEVELS),
     "daily_summary": ("daily_summary", "notifications.daily_summary", bool, None),
     "daily_summary_hour": ("daily_summary_hour", "notifications.daily_summary_hour", int, lambda v: 0 <= v <= 23),
-    "signal": ("signal_alerts", "notifications.signal_alerts", bool, None),
 }
 
 
@@ -110,7 +109,6 @@ COMMANDS: list[tuple[str, str]] = [
     ("settings", "⚙️ konfigurasi aktif"),
     ("set", "🛠️ ubah setting: /set <key> <value>"),
     ("notify", "🔔 level notifikasi"),
-    ("signal", "📡 alert sinyal on/off"),
     ("pause", "⏸️ berhenti buka posisi baru"),
     ("resume", "▶️ lanjutkan"),
 ]
@@ -146,9 +144,9 @@ class Bot:
             for spec in cfg.strategy_specs
         ]
 
-        client = PolymarketClient()
+        client = PredictFunClient()
         self.market_fn = market_fn or client.fetch_market
-        self.odds = odds or ClobOdds(client, prefer_ws=cfg.prefer_websocket)
+        self.odds = odds or PredictOdds(client, prefer_ws=cfg.prefer_websocket)
         self.clock = clock
         self.verbose = verbose
 
@@ -163,7 +161,6 @@ class Bot:
         self.market: Market | None = None
         self._market_refreshed = 0.0
         self._alerted: set[tuple[str, str, str]] = set()
-        self._signals_seen: set[tuple[str, str, str]] = set()
         self._redeem_queue: dict[str, dict] = {}
         self._last_error_at = 0.0
         self._last_summary_day = ""
@@ -211,7 +208,8 @@ class Bot:
             try:
                 events = fn(
                     cutoff_seconds=self.cfg.entry_cutoff_seconds,
-                    fee_rate=self.cfg.fee_rate if self.cfg.fee_model == "taker" else None,
+                    fee_rate=self.cfg.fee_rate if self.cfg.fee_model in ("taker", "predict") else None,
+                    fee_model=self.cfg.fee_model,
                 )
             except Exception as exc:  # noqa: BLE001 - jangan matikan bot
                 self.log("sync resting error:", exc)
@@ -234,7 +232,7 @@ class Bot:
 
     # -- settlement --------------------------------------------------------
     def fallback_outcome(self, market: Market, runtime: StrategyRuntime) -> str | None:
-        """Perkiraan hasil kalau Gamma belum resolved: harga akhir vs harga pembuka."""
+        """Perkiraan hasil kalau market belum resolved: harga akhir vs harga pembuka."""
         try:
             candles = self.feed.get_candles(self.cfg.candle_limit)
         except RuntimeError:
@@ -259,7 +257,7 @@ class Bot:
             for pos in runtime.engine.open_positions():
                 slug = pos["market_slug"]
                 now = self.clock()
-                # Market 5m: tidak perlu panggil Gamma sebelum waktunya berakhir.
+                # Market 5m: tidak perlu refresh market sebelum waktunya berakhir.
                 suffix = slug.rsplit("-", 1)[-1]
                 if suffix.isdigit() and now < int(suffix) + MARKET_INTERVAL_SECONDS:
                     continue
@@ -272,7 +270,7 @@ class Bot:
                     continue
 
                 outcome = market.resolved_outcome
-                source = "gamma-resolved"
+                source = "market-resolved"
                 if outcome is None:
                     if now < market.end_ts + self.cfg.settle_fallback_seconds:
                         continue
@@ -386,9 +384,8 @@ class Bot:
     def enter(self, runtime: StrategyRuntime, market: Market, candle: Candle, decision) -> None:
         stake = runtime.engine.entry_stake(self.cfg.stake)
         token = market.token_for(decision.side)
-        tick = market.tick_size
-        if tick is None and hasattr(self.odds, "tick_for"):
-            tick = self.odds.tick_for(token)
+        # Market lengkap (feeRateBps, isNegRisk, ...) hanya dibutuhkan akun live.
+        live_kwargs = {"market": market} if getattr(runtime.engine, "live", False) else {}
         try:
             pid = runtime.engine.open_position(
                 market.slug,
@@ -398,11 +395,12 @@ class Bot:
                 candle_ts=candle.ts,
                 btc_price=candle.close,
                 bb=(decision.close, decision.mid, decision.upper, decision.lower),
-                fee_rate=self.cfg.fee_rate if self.cfg.fee_model == "taker" else None,
+                fee_rate=self.cfg.fee_rate if self.cfg.fee_model in ("taker", "predict") else None,
+                fee_model=self.cfg.fee_model,
                 fee_bps=self.cfg.fee_bps,
                 max_price=runtime.spec.max_price,
                 token=token,
-                tick=tick,
+                **live_kwargs,
             )
         except ValueError as exc:
             if getattr(exc, "kind", None) == "no_fill":
@@ -503,27 +501,7 @@ class Bot:
                 skips.setdefault((market.slug, decision.side), []).append(
                     (runtime.spec.name, decision.reason, decision.ask)
                 )
-            if decision.action in ("enter", "skip"):
-                self._signal_alert(runtime, market, decision)
         self._flush_skips(skips)
-
-    def _signal_alert(self, runtime: StrategyRuntime, market: Market, decision) -> None:
-        """Alert sinyal (terpisah dari entry/skip), diatur /signal on|off."""
-        if not self.cfg.signal_alerts:
-            return
-        key = (market.slug, runtime.spec.name, decision.side or "")
-        if key in self._signals_seen:
-            return
-        self._signals_seen.add(key)
-        odds = f"{decision.ask:.2f}" if decision.ask is not None else "-"
-        self._send_alert(
-            f"📡 <b>SIGNAL {side_label(decision.side)}</b>\n"
-            f"🧠 {esc(runtime.spec.name)}\n"
-            f"🏦 <code>{esc(market.slug)}</code>\n"
-            f"\n"
-            f"📝 {esc(decision.reason)}\n"
-            f"💰 Odds {odds}"
-        )
 
     def _flush_skips(self, skips: dict[tuple[str, str], list[tuple[str, str, float | None]]]) -> None:
         """Kirim alert skip: satu pesan per market+sisi (mode digest) atau per akun."""
@@ -594,7 +572,6 @@ class Bot:
             "🛠️ <b>Setting</b>\n"
             "/set · ubah setting\n"
             "/notify · level notifikasi\n"
-            "/signal · alert sinyal on/off\n"
             "\n"
             "🎮 <b>Kontrol</b>\n"
             "/pause · berhenti buka posisi\n"
@@ -773,50 +750,6 @@ class Bot:
         self._last_summary_day = day
         self.notify(self.daily_summary_text(), "summary")
 
-    def signal_text(self) -> str:
-        state = "ON 🟢" if self.cfg.signal_alerts else "OFF ⚪"
-        lines = [
-            f"📡 <b>Signal alerts</b>: <b>{state}</b>",
-            "",
-            "/signal on · aktifkan",
-            "/signal off · matikan",
-            "",
-        ]
-        market = self.current_market()
-        if market is None:
-            lines.append("🏦 Market sekarang tidak ditemukan.")
-            return "\n".join(lines)
-        lines.append(f"🏦 <code>{esc(market.slug)}</code>")
-        lines.append("")
-        try:
-            candles = self.feed.closed_candles(self.cfg.candle_limit)
-            closes = [c.close for c in candles]
-        except Exception as exc:  # noqa: BLE001 - info best effort
-            lines.append(f"⚠️ Harga error: {esc(str(exc)[:120])}")
-            return "\n".join(lines)
-
-        cache: dict[str, float | None] = {}
-
-        def ask_for(side: str):
-            if side not in cache:
-                cache[side] = self.odds.entry_ask(market, side)[0]
-            return cache[side]
-
-        for runtime in self.runtimes:
-            spec = runtime.spec
-            decision = evaluate(
-                closes, ask_for, spec.max_price, spec.period, spec.mult, spec.mode,
-                spec.low, spec.high, spec.rsi_period,
-            )
-            if decision.action == "none":
-                label = "➖ tidak ada sinyal"
-            else:
-                icon = "🎯" if decision.action == "enter" else "⏭️"
-                odds = f" · odds {decision.ask:.2f}" if decision.ask is not None else ""
-                label = f"{icon} {side_label(decision.side)}{odds}"
-            lines.append(f"<b>{esc(spec.name)}</b>: {label}")
-        return "\n".join(lines)
-
     def daily_text(self, days: int = 7) -> str:
         days = max(1, min(int(days), 60))
         per_account = {
@@ -950,7 +883,9 @@ class Bot:
     def settings_text(self) -> str:
         cfg = self.cfg
         fee = (
-            f"taker {cfg.fee_rate:g} · formula resmi Polymarket"
+            f"taker {cfg.fee_rate:g} · Predict.fun"
+            if cfg.fee_model == "predict"
+            else f"taker {cfg.fee_rate:g}"
             if cfg.fee_model == "taker"
             else f"flat {cfg.fee_bps:g} bps"
         )
@@ -969,8 +904,7 @@ class Bot:
             f"Price provider {esc(cfg.price_provider)}\n"
             "\n"
             "🔔 <b>Notifikasi</b>\n"
-            f"Level <b>{esc(cfg.notify_level)}</b> · skip {esc(cfg.skip_alerts)} · "
-            f"signal {'on' if cfg.signal_alerts else 'off'}\n"
+            f"Level <b>{esc(cfg.notify_level)}</b> · skip {esc(cfg.skip_alerts)}\n"
             f"Ringkasan harian {'on' if cfg.daily_summary else 'off'} @ {cfg.daily_summary_hour}:00 UTC\n"
             "\n"
             "🗄 <b>Sistem</b>\n"
@@ -1059,12 +993,6 @@ class Bot:
                     except ValueError:
                         days = 7
                 self.tg.send(self.daily_text(days))
-            elif cmd == "/signal":
-                parts = text.split(maxsplit=1)
-                if len(parts) == 1:
-                    self.tg.send(self.signal_text())
-                else:
-                    self.apply_setting("signal", parts[1].strip())
             elif cmd in ("/leaderboard", "/lb"):
                 self.tg.send(self.leaderboard_text())
             elif cmd == "/notify":
