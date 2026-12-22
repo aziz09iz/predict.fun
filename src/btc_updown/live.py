@@ -421,53 +421,6 @@ class LiveEngine(PaperEngine):
         tx = getattr(receipt, "transactionHash", None) or ""
         return {"status": "sent", "market": market.slug, "tx": str(tx)[:300]}
 
-    def reconcile(self) -> dict:
-        """Bandingkan shares posisi on-chain (API positions) vs ledger OPEN."""
-        mismatches = []
-        checked = 0
-        try:
-            onchain = self.broker.client.positions(self.broker.address)
-        except Exception as exc:  # noqa: BLE001 - laporkan, jangan crash
-            return {"checked": 0, "mismatches": [], "error": str(exc)[:120],
-                    "usdt_onchain": self._balance_or_zero(), "cash_ledger": self.balance()}
-        by_market: dict[tuple[str, int], float] = {}
-        for item in onchain:
-            market = item.get("market") or {}
-            outcome = item.get("outcome") or {}
-            slug = str(market.get("slug") or "")
-            index_set = int(outcome.get("indexSet") or 0)
-            by_market[(slug, index_set)] = by_market.get((slug, index_set), 0.0) + from_wei(
-                item.get("amount") or 0
-            )
-        rows = self.db.execute(
-            "SELECT * FROM positions WHERE account = ? AND status = 'OPEN' ORDER BY id",
-            (self.account,),
-        ).fetchall()
-        for pos in rows:
-            index_set = INDEX_SET.get(pos["side"])
-            if index_set is None:
-                continue
-            ledger = float(pos["shares"])
-            real = by_market.get((pos["market_slug"], index_set), 0.0)
-            checked += 1
-            if abs(real - ledger) > 0.01:
-                mismatches.append(
-                    {"market": pos["market_slug"], "side": pos["side"],
-                     "ledger": ledger, "onchain": real}
-                )
-        return {
-            "checked": checked,
-            "mismatches": mismatches,
-            "usdt_onchain": self._balance_or_zero(),
-            "cash_ledger": self.balance(),
-        }
-
-    def _balance_or_zero(self) -> float:
-        try:
-            return self.broker.collateral_balance()
-        except Exception:  # noqa: BLE001
-            return 0.0
-
     def guard(self, stake: float) -> None:
         if stake > self.limits.max_stake:
             raise ValueError(f"stake {stake} > batas live {self.limits.max_stake}")

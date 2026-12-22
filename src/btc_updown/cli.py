@@ -264,9 +264,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     bot = Bot(cfg, tg=tg, verbose=args.verbose, settings_path=args.config)
+    active = sum(1 for r in bot.runtimes if r.spec.enabled)
     bot.log(
-        f"mulai · paper only · {len(bot.runtimes)} akun · stake {money(cfg.stake)} · "
-        f"strategi: {', '.join(f'{r.spec.name} ({r.spec.max_price:.2f})' for r in bot.runtimes)} · "
+        f"mulai · paper only · {active}/{len(bot.runtimes)} akun aktif · stake {money(cfg.stake)} · "
+        f"strategi: {', '.join(f'{r.spec.name} ({r.spec.max_price:.2f})' + ('' if r.spec.enabled else ' [off]') for r in bot.runtimes)} · "
         f"websocket={cfg.prefer_websocket} · telegram={'on' if tg.enabled else 'off'}"
     )
     try:

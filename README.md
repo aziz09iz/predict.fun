@@ -57,6 +57,7 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 |---|---|---|
 | `rsi-momentum` | RSI ≥ high → **UP**; RSI ≤ low → **DOWN** | `rsi_period`, `low`, `high` |
 | `rsi-reversal` | RSI ≤ low → **UP**; RSI ≥ high → **DOWN** | `rsi_period`, `low`, `high` |
+| `rsi-dip` | RSI di zona `low..high` → **DOWN** (oversold moderat = lanjut); zona cermin → **UP** (pantulan) | `period`, `low`, `high` |
 
 ### Selalu-entry / mengikuti arah
 
@@ -65,6 +66,7 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 | `follow` | ikut arah candle terakhir (close ≥ sebelumnya → UP) | - |
 | `fade` | lawan arah candle terakhir | - |
 | `always-up` / `always-down` | selalu sisi tersebut | - |
+| `favorite` | beli sisi dengan odds tertinggi jika ≥ `min_odds` | `min_odds` |
 
 ### Indikator lain
 
@@ -72,20 +74,93 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 |---|---|---|
 | `ema-cross` | EMA(period/2) > EMA(period) → **UP**, selain itu DOWN | `period` |
 | `roc-mom` | Rate of Change(period) > 0 → **UP**, < 0 → DOWN | `period` |
+| `candle-pattern` | candle terakhir membentuk pola `pattern` → sisi tetap pola (bullish → **UP**, bearish → **DOWN**) | `pattern` |
+
+### Pola candle (`patterns.py`)
+
+20 pola klasik, semuanya dihitung dari candle 1m yang sudah closed:
+
+**Bullish → UP**
+
+| Pola | Deskripsi |
+|---|---|
+| `hammer` | body kecil di atas, lower wick ≥ 2× body, setelah candle bearish |
+| `inverted-hammer` | body kecil di bawah, upper wick ≥ 2× body, setelah candle bearish |
+| `dragonfly-doji` | doji di level high, lower wick ≥ 60% range, setelah candle bearish |
+| `engulfing-bull` | candle bullish yang body-nya menelan body candle bearish sebelumnya |
+| `piercing` | candle bullish membuka di bawah close sebelumnya, menutup di atas titik tengah body bearish |
+| `harami-bull` | candle bullish kecil di dalam body candle bearish sebelumnya |
+| `morning-star` | bearish → body kecil → bullish yang menutup di atas 50% body pertama |
+| `three-white-soldiers` | 3 candle bullish berurutan, close makin tinggi, body ≥ 50% range |
+| `marubozu-bull` | bullish, body ≥ 80% range, wick ≤ 10% range |
+| `tweezer-bottom` | 2 candle (bearish lalu bullish) dengan low yang sama (±10% range) |
+
+**Bearish → DOWN**
+
+| Pola | Deskripsi |
+|---|---|
+| `shooting-star` | body kecil di bawah, upper wick ≥ 2× body, setelah candle bullish |
+| `hanging-man` | body kecil di atas, lower wick ≥ 2× body, setelah candle bullish |
+| `gravestone-doji` | doji di level low, upper wick ≥ 60% range, setelah candle bullish |
+| `engulfing-bear` | candle bearish yang body-nya menelan body candle bullish sebelumnya |
+| `dark-cloud-cover` | candle bearish membuka di atas close sebelumnya, menutup di bawah titik tengah body bullish |
+| `harami-bear` | candle bearish kecil di dalam body candle bullish sebelumnya |
+| `evening-star` | bullish → body kecil → bearish yang menutup di bawah 50% body pertama |
+| `three-black-crows` | 3 candle bearish berurutan, close makin rendah, body ≥ 50% range |
+| `marubozu-bear` | bearish, body ≥ 80% range, wick ≤ 10% range |
+| `tweezer-top` | 2 candle (bullish lalu bearish) dengan high yang sama (±10% range) |
 
 ### Yang aktif sekarang
 
-`config.yaml` - 6 akun paper, dipilih dari backtest 24 jam Predict timeseries
-dengan **PF ≥ 2.0** (PF `inf` dan 0 trade dilewati):
+`config.yaml` - 7 akun paper (6 aktif, 1 nonaktif), semua dengan odds entry
+0.45-0.60 dan jendela entry candle 60-150s (entry aktual ~120-210s setelah market
+dibuka):
 
-| Strategi | Mode | Parameter | PF |
+| Strategi | Mode | Parameter | Status |
 |---|---|---|---|
-| `BB20x2 60c` | breakout | BB 20/2σ, ≤60¢ | 5.24 |
-| `BB20x2 nolim` | breakout | BB 20/2σ, tanpa batas | 2.54 |
-| `RSI5 25/75 60c` | rsi-momentum | RSI 5, 25/75, ≤60¢ | 2.89 |
-| `RSI5 20/80 60c` | rsi-momentum | RSI 5, 20/80, ≤60¢ | 2.96 |
-| `bb-rsi-confirm 60c` | bb-rsi-confirm | BB 20/2σ + RSI 5 30/70, ≤60¢ | 5.24 |
-| `bb-rsi-confirm nolim` | bb-rsi-confirm | BB 20/2σ + RSI 5 30/70, tanpa batas | 2.50 |
+| `RSI14 down 30-45 · 45-60c` | rsi14-down | RSI14 30-45 → DOWN | ✅ aktif |
+| `Pola marubozu-bull · 45-60c` | candle-pattern | pola `marubozu-bull` → UP | ✅ aktif |
+| `Pola engulfing-bull · 45-60c` | candle-pattern | pola `engulfing-bull` → UP | ✅ aktif |
+| `Pola tweezer-bottom · 45-60c` | candle-pattern | pola `tweezer-bottom` → UP | ✅ aktif |
+| `Pola marubozu-bear · 45-60c` | candle-pattern | pola `marubozu-bear` → DOWN | ✅ aktif |
+| `Pola tweezer-top · 45-60c` | candle-pattern | pola `tweezer-top` → DOWN | ✅ aktif |
+| `Up 45-60c` | always-up | beli UP saat odds 0.45-0.60 | ⏸️ nonaktif |
+
+Evaluasi `RSI14 down` + `Up 45-60c` pasca-restart 21-12-2026 21:21 WIB (179 trade,
+86W/93L, WR 48.0%, PF 0.82, PnL -$174.51): `RSI14 down` positif (43 trade, WR 55.8%,
+PF 1.16, +$30.34) tetapi belum signifikan; `Up 45-60c` rugi (136 trade, WR 45.6%,
+PF 0.73, -$204.85) sehingga dinonaktifkan.
+
+#### Riset pola candle (backtest 336 jam / 14 hari)
+
+Data: candle Binance 1m + odds Predict timeseries (`--preset candle`), 4040 market
+tersimpan di cache, stake $10, odds entry 0.45-0.60, jendela entry candle 60-150s.
+Kolom `W1/W2` = 7 hari pertama / 7 hari terakhir (PF).
+
+| Pola | Sisi | N | Win% | Avg odds | PF | PnL | W1 / W2 PF | Arah harga (336j) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `marubozu-bull` | UP | 131 | 69.5% | 0.53 | 2.04 | +$417.53 | 3.55 / 1.23 | 73.7% (n=1270) |
+| `engulfing-bull` | UP | 219 | 66.2% | 0.52 | 1.83 | +$611.32 | 1.93 / 1.72 | 64.7% (n=1482) |
+| `tweezer-bottom` | UP | 158 | 64.6% | 0.52 | 1.71 | +$398.50 | 1.95 / 1.52 | 55.1% (n=1501) |
+| `marubozu-bear` | DOWN | 109 | 61.5% | 0.53 | 1.48 | +$199.80 | 1.36 / 1.61 | 72.8% (n=1224) |
+| `tweezer-top` | DOWN | 157 | 61.8% | 0.52 | 1.48 | +$290.84 | 1.11 / 1.81 | 55.7% (n=1365) |
+
+Pola lain (15 sisanya) tidak dideploy karena PF rendah/negatif atau tidak konsisten
+antar periode. Pola reversal klasik seperti `hammer`, `inverted-hammer`,
+`shooting-star`, `hanging-man`, `harami-bull`, `harami-bear`, dan `gravestone-doji`
+justru cenderung salah arah di BTC 1m (hit rate 34-41%): harga lebih sering lanjut
+searah candle sebelumnya (momentum/continuation). `three-white-soldiers` (79.2%) dan
+`three-black-crows` (94.8%) akurasi arahnya tinggi tetapi kejadiannya terlalu jarang
+(<60 kejadian dalam 14 hari).
+
+Tanpa filter jendela entry, kelima pola ini juga lebih baik di backtest (PF 1.66-2.26,
+N 243-404); filter jendela dipakai agar konsisten dengan strategi paper yang sudah ada
+dan menghindari entry di menit terakhir market.
+
+Varian lain dihapus atau dinonaktifkan karena tidak lolos validasi waktu:
+`bb-rsi-early RSI14` (menang 27% di paper), `RSI5 dip 20/30` (berbalik negatif di
+periode berikutnya), dan 6 strategi sebelumnya. PF `inf`/0 trade tidak dipakai karena
+sampel tidak valid.
 
 Akun live hanya cocok untuk **satu strategi**; bot hanya menjalankan strategi
 yang `enabled: true` (kalau lebih dari satu, yang pertama dipakai dan bot
@@ -104,9 +179,13 @@ strategies:
     period: 20          # periode Bollinger / EMA / ROC
     mult: 2.0           # multiplier standar deviasi (Bollinger)
     max_price: 0.60     # odds ask maksimum (1.01 = tanpa batas)
+    min_price: 0.0      # opsional: odds minimum (filter harga bawah)
     low: 30             # opsional: threshold RSI oversold
     high: 70            # opsional: threshold RSI overbought
     rsi_period: 5       # opsional: periode RSI
+    pattern: hammer     # opsional: nama pola untuk mode "candle-pattern"
+    entry_min_seconds: 0  # opsional: jendela entry min (waktu open candle, detik sejak market dibuka)
+    entry_max_seconds: 0  # opsional: jendela entry max (0 = tanpa batas)
     enabled: true
 ```
 
@@ -130,12 +209,13 @@ btc-updown-paper/
 │       ├── config.py           # loader config.yaml + .env
 │       ├── models.py           # Candle, Market
 │       ├── indicators.py       # SMA, Bollinger, RSI, EMA, ROC
+│       ├── patterns.py         # 20 detektor pola candle (OHLC 1m)
 │       ├── strategy.py         # semua aturan entry
 │       ├── engine.py           # ledger SQLite (multi-akun)
 │       ├── live.py             # eksekusi live via SDK Predict + guardrail
 │       ├── feeds/              # http, price (WS/REST), predictfun (WS/REST)
 │       └── notify/             # telegram (alert + command)
-└── tests/                      # 158 unit test (unittest), tanpa network
+└── tests/                      # 220 unit test (unittest), tanpa network
 ```
 
 ## Instalasi
@@ -179,7 +259,7 @@ Test:
 .venv/bin/python -m btc_updown.backtest --hours 72 --preset all --walk-forward --train-hours 12 --test-hours 12
 ```
 
-- `--preset`: `default`, `rsi`, `rsi-bb`, `extra` (EMA/ROC), `research` (volume/volatility regime), `all`.
+- `--preset`: `default`, `rsi`, `rsi-bb`, `extra` (EMA/ROC), `research` (volume/volatility regime), `candle` (20 pola candle × 4 konfigurasi), `all`.
 - `--cache`: simpan data market ke JSON agar iterasi varian berikutnya cepat.
 - `--walk-forward`: pilih parameter di train, ukur di test (out-of-sample) + baseline always-UP.
 - Kolom **Edge** = `win% − avg odds`; **PF** = profit factor; **DD** = max drawdown.
@@ -203,8 +283,13 @@ Dua file, dipisah jelas:
 | `paper.fee_model` / `paper.fee_rate` | `predict` / `0.02` | Fee taker resmi Predict: `fee = shares × rate × min(p, 1−p)` (2%) |
 | `paper.fee_bps` | `0` | Fee flat, hanya jika `fee_model: bps` |
 | `paper.settle_fee_bps` / `paper.slippage_bps` | `0` / `0` | Fee settle & slippage (Predict tidak memungut fee settle) |
+| `paper.latency_seconds` | `0.5` | Jeda sebelum order (simulasi latensi reaksi); ask dibaca ulang setelahnya |
+| `paper.use_depth` | `true` | Isi order dengan menyusuri kedalaman order book penuh (harga rata-rata & stake bisa terpotong) |
 | `paper.db_path` | `data/paper.db` | Ledger SQLite |
 | `strategies` | 2 strategi | Daftar strategi (satu akun per item) |
+| `strategies[].min_price` | `0` | Odds minimum untuk entry (dicek ulang setelah latensi & depth) |
+| `strategies[].pattern` | `""` | Nama pola untuk `mode: candle-pattern` (lihat tabel pola candle) |
+| `strategies[].entry_min_seconds` / `entry_max_seconds` | `0` / `0` | Jendela entry berbasis waktu open candle sinyal (detik sejak market dibuka); entry aktual ~60s setelahnya; `0` = tanpa batas |
 | `trading.entry_cutoff_seconds` | `30` | Jangan entry sedekat ini ke akhir market (`/set cutoff`) |
 | `trading.settle_fallback_seconds` | `600` | Tunggu sebelum settle fallback |
 | `trading.paper_fallback` | `true` | Akun paper boleh settle pakai spot kalau market telat (live selalu menunggu resmi) |
@@ -236,8 +321,8 @@ Dua file, dipisah jelas:
 | `/leaderboard` | Ranking semua akun berdasarkan PnL (alias `/lb`) |
 | `/history` | Trade terakhir yang selesai per akun |
 | `/positions` | Posisi terakhir per akun |
-| `/reconcile` | Cocokkan shares on-chain vs ledger live |
-| `/strategy` | Strategi aktif & parameternya |
+| `/report` | Bot mengirim file `.md` berisi statistik & summary lengkap per akun (mirip summary akun MT5) |
+| `/strategy` | Strategi aktif **dan nonaktif** beserta parameternya |
 | `/strategy on\|off <nama>` | Aktifkan/nonaktifkan satu strategi (tersimpan di config) |
 | `/settings` | Konfigurasi aktif |
 | `/set <key> <value>` | Ubah setting (stake, poll, cutoff, skip_alerts, notify, daily_summary, daily_summary_hour) |
@@ -308,7 +393,7 @@ Kontrak komponen:
 - `odds`: `update_market(market)`, `entry_ask(market, side) -> (harga, sumber)`, `stop()`
 - `tg`: `send(text)`, `poll() -> [(chat_id, text)]`, opsional `set_commands`, `start_listener`, `stop_listener`, `drain`
 - `engine`: `PaperEngine` (`open_position`, `settle`, `stats`, `daily_stats`,
-  `entry_stake`, ...); `LiveEngine` menambahkan `redeem`, `reconcile`
+  `entry_stake`, ...); `LiveEngine` menambahkan `redeem`
 
 ## Live trading (opt-in) - tutorial lengkap
 
@@ -436,7 +521,7 @@ Set `live.auto_redeem: true` **setelah** yakin:
 - [ ] Berjalan minimal beberapa hari dengan stake minimum.
 - [ ] Fill rate & harga entry sesuai ekspektasi (bandingkan dengan paper).
 - [ ] Tidak ada order ditolak / redeem gagal.
-- [ ] Saldo on-chain cocok dengan ledger bot (`/reconcile`).
+- [ ] Saldo on-chain cocok dengan ledger bot (cek di UI Predict).
 - [ ] Baru naikkan `max_stake` bertahap.
 
 ## Kontrak & alamat (BNB Chain, chain id 56)

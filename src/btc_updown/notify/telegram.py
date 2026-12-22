@@ -10,6 +10,8 @@ import queue
 import threading
 import time
 
+import httpx
+
 from ..feeds.http import post_form
 
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -96,6 +98,26 @@ class Telegram:
                 },
             )
         return True
+
+    def send_document(self, filename: str, content: str, caption: str = "") -> bool:
+        """Kirim file teks (mis. laporan .md) ke chat. Return False kalau gagal."""
+        if not self.enabled:
+            return False
+        if not self.chat_id and not self.discover_chat_id():
+            return False
+        payload = {"chat_id": self.chat_id}
+        if caption:
+            payload.update({"caption": caption, "parse_mode": "HTML"})
+        try:
+            resp = httpx.post(
+                API.format(token=self.token, method="sendDocument"),
+                data=payload,
+                files={"document": (filename, content.encode("utf-8"), "text/markdown")},
+                timeout=30,
+            )
+        except Exception as exc:  # noqa: BLE001 - jangan pernah bocorkan token
+            raise RuntimeError(_sanitize(str(exc), self.token)) from None
+        return resp.status_code == 200
 
     def set_commands(self, commands: list[tuple[str, str]]) -> bool:
         """Daftarkan menu command di UI Telegram."""

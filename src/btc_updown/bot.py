@@ -23,7 +23,14 @@ from .feeds.price import PriceFeed
 from .indicators import bollinger
 from .models import DOWN, UP, Candle, Market
 from .notify.telegram import Telegram, esc
-from .strategy import ALWAYS_MODES, COMBINED_MODES, RSI_MODES, StrategySpec, evaluate
+from .strategy import (
+    ALWAYS_MODES,
+    CANDLE_MODE,
+    COMBINED_MODES,
+    RSI_MODES,
+    StrategySpec,
+    evaluate,
+)
 
 
 def money(value: float) -> str:
@@ -36,6 +43,8 @@ def side_label(side: str) -> str:
 
 def spec_label(spec: StrategySpec) -> str:
     limit = "tanpa batas" if spec.max_price >= 1 else f"≤ {spec.max_price * 100:.0f}¢"
+    if spec.entry_min_seconds or spec.entry_max_seconds:
+        limit += f" · entry candle {spec.entry_min_seconds}-{spec.entry_max_seconds or '∞'}s"
     if spec.mode in ALWAYS_MODES:
         base = {
             "always-up": "selalu UP",
@@ -47,6 +56,8 @@ def spec_label(spec: StrategySpec) -> str:
     if spec.mode in RSI_MODES:
         tag = "momentum" if spec.mode == "rsi-momentum" else "reversal"
         return f"RSI{spec.rsi_period} {tag} {limit}"
+    if spec.mode == CANDLE_MODE:
+        return f"pola {spec.pattern or '?'} {limit}"
     if spec.mode in COMBINED_MODES:
         tag = {
             "bb-rsi-confirm": "BB+RSI confirm",
@@ -104,7 +115,7 @@ COMMANDS: list[tuple[str, str]] = [
     ("leaderboard", "🏆 ranking akun by PnL"),
     ("history", "🧾 trade terakhir yang selesai"),
     ("positions", "🗂 posisi terakhir"),
-    ("reconcile", "🔍 cocokkan shares on-chain vs ledger (live)"),
+    ("report", "📄 laporan statistik lengkap (.md)"),
     ("strategy", "🧠 daftar strategi & parameter"),
     ("settings", "⚙️ konfigurasi aktif"),
     ("set", "🛠️ ubah setting: /set <key> <value>"),
@@ -382,15 +393,79 @@ class Bot:
 
     # -- entry -------------------------------------------------------------
     def enter(self, runtime: StrategyRuntime, market: Market, candle: Candle, decision) -> None:
+        spec = runtime.spec
+        # Jendela entry berbasis waktu open candle sinyal (detik sejak market
+        # dibuka): candle 60-150s berarti entry aktual ~120-210s setelah market
+        # dibuka. Data paper menunjukkan rentang ini jauh lebih baik.
+        if market.start_ts and (spec.entry_min_seconds or spec.entry_max_seconds):
+            sec_into = candle.ts - market.start_ts
+            if sec_into < spec.entry_min_seconds or (
+                spec.entry_max_seconds and sec_into > spec.entry_max_seconds
+            ):
+                if self.verbose:
+                    self.log(f"[{spec.name}] skip: detik {sec_into} di luar jendela entry")
+                return
         stake = runtime.engine.entry_stake(self.cfg.stake)
         token = market.token_for(decision.side)
+        live = getattr(runtime.engine, "live", False)
         # Market lengkap (feeRateBps, isNegRisk, ...) hanya dibutuhkan akun live.
-        live_kwargs = {"market": market} if getattr(runtime.engine, "live", False) else {}
+        live_kwargs = {"market": market} if live else {}
+        ask = decision.ask
+        if not live:
+            # Realisme paper: latensi reaksi, lalu pakai ask terbaru & kedalaman book.
+            if self.cfg.latency_seconds > 0:
+                time.sleep(self.cfg.latency_seconds)
+            fresh, _source = self.odds.entry_ask(market, decision.side)
+            if fresh is None:
+                self.notify(f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): odds tidak tersedia", "skip")
+                return
+            ask = fresh
+            if runtime.spec.max_price < 1 and ask > runtime.spec.max_price:
+                self.notify(
+                    f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): odds {ask:.2f} > batas "
+                    f"{runtime.spec.max_price:.2f} setelah latensi {self.cfg.latency_seconds:g}s",
+                    "skip",
+                )
+                return
+            if runtime.spec.min_price > 0 and ask < runtime.spec.min_price:
+                self.notify(
+                    f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): odds {ask:.2f} < minimum "
+                    f"{runtime.spec.min_price:.2f} setelah latensi {self.cfg.latency_seconds:g}s",
+                    "skip",
+                )
+                return
+            if self.cfg.use_depth:
+                planner = getattr(self.odds, "fill_plan", None)
+                plan = planner(market, decision.side, stake) if planner else None
+                if plan is not None:
+                    avg, value, _shares = plan
+                    if avg > runtime.spec.max_price:
+                        self.notify(
+                            f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): harga rata-rata "
+                            f"{avg:.2f} > batas {runtime.spec.max_price:.2f}",
+                            "skip",
+                        )
+                        return
+                    if runtime.spec.min_price > 0 and avg < runtime.spec.min_price:
+                        self.notify(
+                            f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): harga rata-rata "
+                            f"{avg:.2f} < minimum {runtime.spec.min_price:.2f}",
+                            "skip",
+                        )
+                        return
+                    if value < 1:
+                        self.notify(
+                            f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): kedalaman book "
+                            f"hanya {money(value)}",
+                            "skip",
+                        )
+                        return
+                    ask, stake = avg, value
         try:
             pid = runtime.engine.open_position(
                 market.slug,
                 decision.side,
-                decision.ask,
+                ask,
                 stake,
                 candle_ts=candle.ts,
                 btc_price=candle.close,
@@ -439,8 +514,8 @@ class Bot:
             f"{close_line}\n"
             f"{bb_line}\n"
             f"📝 {esc(decision.reason)}\n"
-            f"💰 Odds {decision.ask:.2f} · stake {money(stake)} · "
-            f"shares {stake / decision.ask:.2f}\n"
+            f"💰 Odds {ask:.2f} · stake {money(stake)} · "
+            f"shares {stake / ask:.2f}\n"
             f"\n"
             f"📊 Saldo {money(stats['balance'])} · Equity {money(stats['equity'])}",
             "entry",
@@ -467,7 +542,6 @@ class Bot:
             return
 
         candles = self.feed.closed_candles(self.cfg.candle_limit)
-        closes = [c.close for c in candles]
         ask_cache: dict[str, float | None] = {}
 
         def ask_for(side: str):
@@ -485,9 +559,11 @@ class Bot:
             if runtime.engine.position_for(market.slug) is not None:
                 continue
             decision = evaluate(
-                closes, ask_for, runtime.spec.max_price,
+                candles, ask_for, runtime.spec.max_price,
                 runtime.spec.period, runtime.spec.mult, runtime.spec.mode,
                 runtime.spec.low, runtime.spec.high, runtime.spec.rsi_period,
+                runtime.spec.min_odds, runtime.spec.min_price,
+                runtime.spec.pattern,
             )
             if self.verbose:
                 self.log(
@@ -567,7 +643,7 @@ class Bot:
             "/daily · PnL harian N hari terakhir\n"
             "/history · trade terakhir selesai\n"
             "/positions · posisi terakhir\n"
-            "/reconcile · cocokkan shares on-chain vs ledger (live)\n"
+            "/report · laporan statistik lengkap (.md)\n"
             "\n"
             "🛠️ <b>Setting</b>\n"
             "/set · ubah setting\n"
@@ -798,44 +874,6 @@ class Bot:
             parts.append("<pre>" + esc(runtime.engine.positions_text()) + "</pre>")
         return "\n".join(parts)
 
-    def reconcile_text(self) -> str:
-        parts = ["🔍 <b>Rekonsiliasi on-chain vs ledger</b>", "━━━━━━━━━━━━━━━━"]
-        found = False
-        for runtime in self.runtimes:
-            if not hasattr(runtime.engine, "reconcile"):
-                continue
-            found = True
-            parts.append("")
-            try:
-                info = runtime.engine.reconcile()
-            except Exception as exc:  # noqa: BLE001 - info best effort
-                parts.append(f"⚠️ <b>{esc(runtime.spec.name)}</b>: {esc(str(exc)[:150])}")
-                continue
-            parts.append(f"<b>{esc(runtime.spec.name)}</b> · {info['checked']} posisi dicek")
-            parts.append(
-                f"💵 USDC on-chain {money(info['usdc_onchain'])} · "
-                f"kas ledger {money(info['cash_ledger'])}"
-            )
-            if info["mismatches"]:
-                for mm in info["mismatches"][:5]:
-                    if "error" in mm:
-                        parts.append(f"❗ {esc(mm['market'])}: {esc(mm['error'])}")
-                    else:
-                        parts.append(
-                            f"❗ {esc(mm['market'])} {mm['side']}: "
-                            f"ledger {mm['ledger']:.2f} vs on-chain {mm['onchain']:.2f}"
-                        )
-            else:
-                parts.append("✅ Shares cocok")
-        if not found:
-            parts.append("Tidak ada akun live.")
-        parts.append("")
-        parts.append(
-            "<i>USDC on-chain bisa beda dari kas ledger karena deposit/penarikan; "
-            "fokus pada kecocokan shares.</i>"
-        )
-        return "\n".join(parts)
-
     def history_text(self) -> str:
         parts = ["🧾 <b>Trade terakhir (selesai)</b>"]
         for runtime in self.runtimes:
@@ -844,19 +882,140 @@ class Bot:
             parts.append("<pre>" + esc(runtime.engine.history_text(5)) + "</pre>")
         return "\n".join(parts)
 
-    def strategy_text(self) -> str:
-        lines = ["🧠 <b>Strategi aktif</b>", "━━━━━━━━━━━━━━━━"]
-        for i, runtime in enumerate(self.runtimes, 1):
+    # -- laporan .md -------------------------------------------------------
+    @staticmethod
+    def _utc(ts) -> str:
+        return time.strftime("%Y-%m-%d %H:%M", time.gmtime(ts)) if ts else "-"
+
+    @staticmethod
+    def _pf(value: float) -> str:
+        return "∞" if value == float("inf") else f"{value:.2f}"
+
+    def report_markdown(self) -> str:
+        """Laporan statistik lengkap (mirip summary akun MT5) dalam Markdown."""
+        now = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+        stats = [(rt, rt.engine.stats()) for rt in self.runtimes]
+        start = sum(st["start_balance"] for _, st in stats)
+        balance = sum(st["balance"] for _, st in stats)
+        equity = sum(st["equity"] for _, st in stats)
+        pnl = balance - start
+        wins = sum(st["wins"] for _, st in stats)
+        losses = sum(st["losses"] for _, st in stats)
+        settled = wins + losses
+        open_n = sum(st["open"] for _, st in stats)
+        best = max(stats, key=lambda item: item[1]["pnl"], default=None)
+        lines = [
+            "# Laporan Trading - BTC Up/Down 5m",
+            "",
+            f"- Dibuat: {now}",
+            f"- Mode: {'LIVE' if self.is_live() else 'paper'} · Venue: Predict.fun (BNB Chain)",
+            f"- Akun: {len(self.runtimes)} · Stake: {money(self.cfg.stake)}",
+            "",
+            "## Ringkasan",
+            "",
+            "| Metrik | Nilai |",
+            "|---|---|",
+            f"| Modal awal | {money(start)} |",
+            f"| Saldo total | {money(balance)} |",
+            f"| Equity total | {money(equity)} |",
+            f"| PnL total | {pnl:+.2f} |",
+            f"| ROI | {(pnl / start * 100) if start else 0:+.2f}% |",
+            f"| Trade selesai | {settled} |",
+            f"| Menang / Kalah | {wins} / {losses} |",
+            f"| Win rate | {(wins / settled * 100) if settled else 0:.1f}% |",
+            f"| Posisi open | {open_n} |",
+        ]
+        if best is not None:
+            lines.append(f"| Akun terbaik | {best[1]['account']} ({best[1]['pnl']:+.2f}) |")
+        for runtime, st in stats:
             spec = runtime.spec
-            limit = "tanpa batas" if spec.max_price >= 1 else f"{spec.max_price:.2f}"
-            icon = "✅" if spec.enabled else "⏸️"
+            daily = runtime.engine.daily_stats(30)
+            rows = runtime.engine.all_positions()
+            shown = rows[-300:]
+            lines += [
+                "",
+                f"## {st['account']}",
+                "",
+                f"- Strategi: `{spec.name}` · mode `{spec.mode}` · {spec_label(spec)}",
+                f"- Status: {'aktif' if spec.enabled else 'nonaktif'}",
+                "",
+                "| Metrik | Nilai |",
+                "|---|---|",
+                f"| Saldo | {money(st['balance'])} |",
+                f"| Equity | {money(st['equity'])} |",
+                f"| Exposure | {money(st['exposure'])} |",
+                f"| PnL | {st['pnl']:+.2f} ({st['roi'] * 100:+.2f}%) |",
+                f"| Trade selesai | {st['wins'] + st['losses']} (W {st['wins']} / L {st['losses']}) |",
+                f"| Win rate | {st['win_rate'] * 100:.1f}% |",
+                f"| Profit factor | {self._pf(st['pf'])} |",
+                f"| Max drawdown | {money(st['max_dd'])} |",
+                f"| Rata-rata odds | {st['avg_odds']:.3f} |",
+                f"| Terbaik / terburuk | {st['best']:+.2f} / {st['worst']:+.2f} |",
+                f"| Streak | {st['streak']:+d} |",
+                f"| Posisi open | {st['open']} |",
+                "",
+                "### PnL harian (UTC, 30 hari terakhir)",
+                "",
+                "| Hari | Trade | Menang | Kalah | PnL |",
+                "|---|---|---|---|---|",
+            ]
+            if daily:
+                for day in reversed(daily):
+                    lines.append(
+                        f"| {day['day']} | {day['n']} | {day['wins']} | "
+                        f"{day['losses']} | {day['pnl']:+.2f} |"
+                    )
+            else:
+                lines.append("| - | 0 | 0 | 0 | +0.00 |")
+            lines += [
+                "",
+                f"### Daftar trade ({len(shown)} dari {len(rows)})",
+                "",
+                "| # | Entry (UTC) | Exit (UTC) | Market | Sisi | Odds | Stake | Shares | Fee | PnL | Status |",
+                "|---|---|---|---|---|---|---|---|---|---|---|",
+            ]
+            for p in shown:
+                pnl_txt = "-" if p["pnl"] is None else f"{p['pnl']:+.2f}"
+                lines.append(
+                    f"| {p['id']} | {self._utc(p['entry_ts'])} | {self._utc(p['exit_ts'])} | "
+                    f"{p['market_slug']} | {p['side']} | {p['odds']:.2f} | {p['stake']:.2f} | "
+                    f"{p['shares']:.2f} | {p['fee']:.2f} | {pnl_txt} | {p['status']} |"
+                )
+        lines += ["", "---", "", "_Dibuat otomatis oleh btc-updown-paper._", ""]
+        return "\n".join(lines)
+
+    def send_report(self) -> None:
+        content = self.report_markdown()
+        stamp = time.strftime("%Y%m%d-%H%M", time.gmtime())
+        filename = f"report-{stamp}.md"
+        sender = getattr(self.tg, "send_document", None)
+        if sender is not None and sender(filename, content, caption="📄 <b>Laporan trading</b>"):
+            return
+        self.tg.send("📄 <b>Laporan</b> (file gagal dikirim, ringkas):\n<pre>"
+                     + esc(content[:3000]) + "</pre>")
+
+    def strategy_text(self) -> str:
+        active = [rt for rt in self.runtimes if rt.spec.enabled]
+        inactive = [rt for rt in self.runtimes if not rt.spec.enabled]
+        lines = [
+            "🧠 <b>Strategi</b>",
+            "━━━━━━━━━━━━━━━━",
+            f"🟢 Aktif {len(active)} · ⏸️ Off {len(inactive)}",
+        ]
+        for title, group, icon in (("Aktif", active, "✅"), ("Nonaktif", inactive, "⏸️")):
+            if not group:
+                continue
             lines.append("")
-            lines.append(f"{i}. {icon} <b>{esc(spec.name)}</b>")
-            lines.append(f"📐 {esc(spec_label(spec))}")
-            lines.append(
-                f"🎚 Max odds {limit} · ⚙️ Mode {esc(spec.mode)} · "
-                f"Akun <i>{esc(runtime.engine.account)}</i>"
-            )
+            lines.append(f"<b>{title}</b>")
+            for i, runtime in enumerate(group, 1):
+                spec = runtime.spec
+                limit = "tanpa batas" if spec.max_price >= 1 else f"{spec.max_price:.2f}"
+                lines.append(f"{i}. {icon} <b>{esc(spec.name)}</b>")
+                lines.append(f"📐 {esc(spec_label(spec))}")
+                lines.append(
+                    f"🎚 Max odds {limit} · ⚙️ Mode {esc(spec.mode)} · "
+                    f"Akun <i>{esc(runtime.engine.account)}</i>"
+                )
         lines.append("")
         lines.append("Toggle: <code>/strategy on|off &lt;nama&gt;</code>")
         return "\n".join(lines)
@@ -1009,8 +1168,8 @@ class Bot:
                     self.apply_setting(parts[1].strip(), parts[2].strip())
             elif cmd == "/positions":
                 self.tg.send(self.positions_text())
-            elif cmd == "/reconcile":
-                self.tg.send(self.reconcile_text())
+            elif cmd == "/report":
+                self.send_report()
             elif cmd == "/history":
                 self.tg.send(self.history_text())
             elif cmd == "/strategy":

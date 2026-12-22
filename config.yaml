@@ -12,67 +12,95 @@ paper:
   fee_bps: 0         # hanya dipakai kalau fee_model: bps
   settle_fee_bps: 0  # Predict tidak memungut fee saat settle
   slippage_bps: 0    # entry sudah memakai harga ask order book
+  latency_seconds: 0.5  # jeda buatan sebelum order (simulasi latensi reaksi)
+  use_depth: true    # isi order dengan menyusuri kedalaman order book (ask asli)
   db_path: data/paper.db
 
 # Satu akun paper per strategi.
-# Strategi di-deploy dari backtest 24 jam Predict timeseries dengan PF >= 2.0
-# (PF inf dan 0 trade tidak dipakai).
 strategies:
-  - name: BB20x2 60c          # PF 5.24
-    mode: breakout
+  # Dipilih dari 1018 trade paper unik (ask asli + fee), valid di train & test.
+  # Filter jendela entry candle 60-150s: win 74.7%->62.5%, PF 1.70->1.31 (vs semua PF 0.94->0.85).
+  # Catatan: jendela diukur dari waktu open candle sinyal, jadi entry aktual
+  # terjadi ~120-210s setelah market 5 menit dibuka.
+  - name: RSI14 down 30-45 · 45-60c
+    mode: rsi14-down
     period: 20
     mult: 2.0
     max_price: 0.60
-    enabled: true
-  - name: BB20x2 nolim        # PF 2.54
-    mode: breakout
-    period: 20
-    mult: 2.0
-    max_price: 1.01
-    enabled: true
-  - name: RSI5 25/75 60c      # PF 2.89
-    mode: rsi-momentum
-    period: 5
-    mult: 2.0
-    max_price: 0.60
-    low: 25
-    high: 75
-    rsi_period: 5
-    enabled: true
-  - name: RSI5 20/80 60c      # PF 2.96
-    mode: rsi-momentum
-    period: 5
-    mult: 2.0
-    max_price: 0.60
-    low: 20
-    high: 80
-    rsi_period: 5
-    enabled: true
-  - name: bb-rsi-confirm 60c  # PF 5.24
-    mode: bb-rsi-confirm
-    period: 20
-    mult: 2.0
-    max_price: 0.60
+    min_price: 0.45
     low: 30
-    high: 70
-    rsi_period: 5
+    high: 45
+    rsi_period: 14
+    entry_min_seconds: 60   # jendela entry candle 60-150s (entry aktual 120-210s)
+    entry_max_seconds: 150
     enabled: true
-  - name: bb-rsi-confirm nolim # PF 2.50
-    mode: bb-rsi-confirm
+  # Up 45-60c dinonaktifkan: pasca-update 136 trade, WR 45.6%, PF 0.73, -$204.85
+  # (breakeven WR 53.5%; selalu UP = ikut arah market + bayar fee).
+  - name: Up 45-60c
+    mode: always-up
     period: 20
     mult: 2.0
-    max_price: 1.01
-    low: 30
-    high: 70
-    rsi_period: 5
+    max_price: 0.60
+    min_price: 0.45
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: false
+
+  # -- Pola candle: top 5 dari backtest 336 jam (14 hari) -------------------
+  # Data: candle Binance 1m + odds Predict timeseries, odds entry 0.45-0.60,
+  # jendela entry candle 60-150s. Lihat data/candle_backtest_336.log.
+  # Metrik "45c win" (N, win rate, PF, train/test 168h):
+  #   marubozu-bull   N=131 69.5% PF 2.04 (3.55 / 1.23)
+  #   engulfing-bull  N=219 66.2% PF 1.83 (1.93 / 1.72)
+  #   tweezer-bottom  N=158 64.6% PF 1.71 (1.95 / 1.52)
+  #   marubozu-bear   N=109 61.5% PF 1.48 (1.36 / 1.61)
+  #   tweezer-top     N=157 61.8% PF 1.48 (1.11 / 1.81)
+  - name: Pola marubozu-bull · 45-60c
+    mode: candle-pattern
+    pattern: marubozu-bull
+    max_price: 0.60
+    min_price: 0.45
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+  - name: Pola engulfing-bull · 45-60c
+    mode: candle-pattern
+    pattern: engulfing-bull
+    max_price: 0.60
+    min_price: 0.45
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+  - name: Pola tweezer-bottom · 45-60c
+    mode: candle-pattern
+    pattern: tweezer-bottom
+    max_price: 0.60
+    min_price: 0.45
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+  - name: Pola marubozu-bear · 45-60c
+    mode: candle-pattern
+    pattern: marubozu-bear
+    max_price: 0.60
+    min_price: 0.45
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+  - name: Pola tweezer-top · 45-60c
+    mode: candle-pattern
+    pattern: tweezer-top
+    max_price: 0.60
+    min_price: 0.45
+    entry_min_seconds: 60
+    entry_max_seconds: 150
     enabled: true
 
 trading:
   entry_cutoff_seconds: 30
   settle_fallback_seconds: 600
-  # Akun paper boleh settle pakai harga spot kalau market belum resolved.
-  # Akun live selalu menunggu resolusi resmi.
-  paper_fallback: true
+  # Akun paper juga menunggu resolusi resmi (tanpa fallback spot).
+  paper_fallback: false
 
 market:
   price_provider: binance

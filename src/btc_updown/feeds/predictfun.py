@@ -131,6 +131,7 @@ def apply_top_of_book(books: dict[str, dict], msg: dict) -> bool:
     if isinstance(bid, list) and bid:
         book["bid"] = float(bid[0])
     if book:
+        book["ts"] = time.time()
         books[market_id] = book
     return False
 
@@ -192,6 +193,11 @@ class PredictFunClient:
         resp = self._get(f"/v1/markets/{market_id}/quote")
         return (resp or {}).get("data") or {}
 
+    def orderbook(self, market_id: str) -> dict:
+        """Kedalaman order book (asks/bids) satu market."""
+        resp = self._get(f"/v1/markets/{market_id}/orderbook")
+        return (resp or {}).get("data") or {}
+
     def timeseries(
         self, market_id: str, from_ts: int, to_ts: int, resolution: str = "1m"
     ) -> list[dict]:
@@ -205,14 +211,6 @@ class PredictFunClient:
             },
         )
         return ((resp or {}).get("data") or {}).get("series", [])
-
-    def positions(self, address: str, first: int = 100, include_lost: bool = True) -> list[dict]:
-        """Posisi on-chain satu wallet (publik, tanpa JWT)."""
-        resp = self._get(
-            f"/v1/positions/{address}",
-            {"first": first, "includeLost": "true" if include_lost else "false"},
-        )
-        return (resp or {}).get("data") or []
 
     # -- akun & order (butuh JWT) -------------------------------------------
     def auth_message(self) -> str:
@@ -350,13 +348,20 @@ class PredictBookStream:
 class PredictOdds:
     """Odds provider: WebSocket top-of-book utama, REST quote fallback."""
 
-    def __init__(self, client: PredictFunClient | None = None, prefer_ws: bool = True):
+    def __init__(
+        self,
+        client: PredictFunClient | None = None,
+        prefer_ws: bool = True,
+        stale_seconds: float = 90.0,
+    ):
         self.client = client or PredictFunClient()
+        self.stale_seconds = stale_seconds
         self.stream = (
             PredictBookStream(self.client.api_key)
             if (prefer_ws and WS_AVAILABLE and self.client.api_key)
             else None
         )
+        self._book_cache: dict[str, tuple[float, dict]] = {}
 
     @property
     def websocket_active(self) -> bool:
@@ -369,7 +374,8 @@ class PredictOdds:
     def _top(self, market: Market) -> dict:
         if self.stream is not None and market.venue_id:
             top = self.stream.top(market.venue_id)
-            if top:
+            # Abaikan top-of-book WS yang basi: lebih baik quote REST terbaru.
+            if top and time.time() - float(top.get("ts") or 0) <= self.stale_seconds:
                 return top
         if not market.venue_id:
             return {}
@@ -403,6 +409,69 @@ class PredictOdds:
             if price is not None:
                 return price, "market-mid"
         return None, "none"
+
+    def order_book(self, market: Market, ttl: float = 2.0) -> dict:
+        """Order book penuh (REST) dengan cache singkat per market."""
+        if not market.venue_id:
+            return {}
+        now = time.time()
+        cached = self._book_cache.get(market.venue_id)
+        if cached and now - cached[0] < ttl:
+            return cached[1]
+        try:
+            book = self.client.orderbook(market.venue_id)
+        except (HttpError, OSError, RuntimeError):
+            return {}
+        self._book_cache[market.venue_id] = (now, book)
+        return book
+
+    @staticmethod
+    def _levels(raw) -> list[tuple[float, float]]:
+        levels = []
+        for level in raw or []:
+            try:
+                if isinstance(level, dict):
+                    price, size = level.get("price"), level.get("size")
+                else:
+                    price, size = level[0], level[1]
+                price, size = float(price), float(size)
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+            if 0 < price < 1 and size > 0:
+                levels.append((price, size))
+        return sorted(levels, key=lambda x: x[0])
+
+    def fill_plan(
+        self, market: Market, side: str, stake: float
+    ) -> tuple[float, float, float] | None:
+        """(harga rata-rata, nilai terisi, shares) dengan menyusuri order book.
+
+        Up memakan ask Yes; Down memakan bid Yes dengan harga ``1 - bid``.
+        Return None kalau book tidak tersedia (pemanggil pakai harga top).
+        """
+        book = self.order_book(market)
+        if not book or stake <= 0:
+            return None
+        if side == UP:
+            levels = self._levels(book.get("asks"))
+        else:
+            levels = self._levels(
+                [(round(1 - float(p), 6), s) for p, s in self._levels(book.get("bids"))]
+            )
+        remaining, spent, shares = stake, 0.0, 0.0
+        for price, size in levels:
+            cost = price * size
+            take = min(cost, remaining)
+            if take <= 0:
+                break
+            spent += take
+            shares += take / price
+            remaining -= take
+            if remaining <= 1e-9:
+                break
+        if shares <= 0 or spent <= 0:
+            return None
+        return spent / shares, spent, shares
 
     def stop(self) -> None:
         if self.stream is not None:

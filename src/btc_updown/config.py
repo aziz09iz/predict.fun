@@ -81,6 +81,8 @@ class Config:
     fee_bps: float = 0.0  # hanya untuk fee_model "bps"
     settle_fee_bps: float = 0.0  # Predict tidak memungut fee saat settle
     slippage_bps: float = 0.0  # entry sudah di harga ask
+    latency_seconds: float = 0.0  # jeda buatan sebelum order (simulasi reaksi)
+    use_depth: bool = False  # isi order dengan menyusuri kedalaman order book
     db_path: str = "data/paper.db"
 
     # Strategi (satu akun paper per strategi)
@@ -124,7 +126,12 @@ def parse_strategy_dict(item: dict) -> StrategySpec:
         low=_float(item.get("low"), 30.0),
         high=_float(item.get("high"), 70.0),
         rsi_period=_int(item.get("rsi_period"), 14),
+        min_odds=_float(item.get("min_odds"), 0.0),
+        min_price=_float(item.get("min_price"), 0.0),
+        entry_min_seconds=_int(item.get("entry_min_seconds"), 0),
+        entry_max_seconds=_int(item.get("entry_max_seconds"), 0),
         enabled=_as_bool(item.get("enabled"), True),
+        pattern=str(item.get("pattern") or ""),
     )
 
 
@@ -158,6 +165,8 @@ def load_config(path: str | Path | None = None, env_path: str | Path | None = No
         fee_bps=_float(paper.get("fee_bps"), 0.0),
         settle_fee_bps=_float(paper.get("settle_fee_bps"), 0.0),
         slippage_bps=_float(paper.get("slippage_bps"), 0.0),
+        latency_seconds=_float(paper.get("latency_seconds"), 0.0),
+        use_depth=_as_bool(paper.get("use_depth"), False),
         db_path=str(paper.get("db_path") or "data/paper.db"),
         strategy_specs=tuple(specs) or DEFAULT_STRATEGIES,
         entry_cutoff_seconds=_int(trading.get("entry_cutoff_seconds"), 30),

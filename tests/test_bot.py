@@ -2,6 +2,7 @@
 
 import time
 import unittest
+from unittest.mock import patch
 
 from btc_updown.bot import Bot, StrategyRuntime
 from btc_updown.cli import MockFeed, MockOdds
@@ -98,6 +99,90 @@ class TestBotFlow(unittest.TestCase):
         bot.market_fn = lambda slug: calls.append(slug) or market
         bot.settle_due()
         self.assertEqual(calls, [])
+
+    def test_entry_waits_for_latency(self):
+        market = make_market()
+        bot = self.make_bot(market, {"Up": 0.55, "Down": 0.45})
+        bot.cfg.latency_seconds = 0.5
+        with patch("btc_updown.bot.time.sleep") as sleep:
+            bot.tick()
+        sleep.assert_called_once_with(0.5)
+        self.assertIsNotNone(self.engine.position_for(market.slug))
+
+    def test_entry_uses_real_ask_after_latency(self):
+        market = make_market()
+
+        class MovingOdds(MockOdds):
+            def __init__(self):
+                super().__init__({"Up": 0.55, "Down": 0.45})
+                self.calls = 0
+
+            def entry_ask(self, market, side):
+                self.calls += 1
+                # panggilan pertama untuk sinyal, kedua setelah latensi
+                return (0.55 if self.calls == 1 else 0.90), "mock"
+
+        bot = self.make_bot(market, {"Up": 0.55, "Down": 0.45})
+        bot.odds = MovingOdds()
+        bot.cfg.latency_seconds = 0.5
+        with patch("btc_updown.bot.time.sleep"):
+            bot.tick()
+        self.assertIsNone(self.engine.position_for(market.slug))
+        self.assertTrue(any("setelah latensi" in m for m in self.tg.messages))
+
+    def test_entry_min_price_checked_after_latency(self):
+        market = make_market()
+
+        class DroppingOdds(MockOdds):
+            def __init__(self):
+                super().__init__({"Up": 0.55, "Down": 0.45})
+                self.calls = 0
+
+            def entry_ask(self, market, side):
+                self.calls += 1
+                # sinyal 0.55 (lolos min 0.45), setelah latensi turun ke 0.40
+                return (0.55 if self.calls == 1 else 0.40), "mock"
+
+        bot = self.make_bot(market, {"Up": 0.55, "Down": 0.45})
+        bot.odds = DroppingOdds()
+        self.runtime.spec = StrategySpec(
+            "test", 20, 2.0, "always-up", 0.60, min_price=0.45
+        )
+        bot.cfg.latency_seconds = 0.5
+        with patch("btc_updown.bot.time.sleep"):
+            bot.tick()
+        self.assertIsNone(self.engine.position_for(market.slug))
+        self.assertTrue(any("minimum" in m and "setelah latensi" in m for m in self.tg.messages))
+
+    def test_entry_depth_below_min_price_is_skipped(self):
+        market = make_market()
+        bot = self.make_bot(market, {"Up": 0.55, "Down": 0.45})
+        self.runtime.spec = StrategySpec(
+            "test", 20, 2.0, "always-up", 0.60, min_price=0.45
+        )
+        bot.cfg.use_depth = True
+        bot.odds.fill_plan = lambda market, side, stake: (0.40, 10.0, 25.0)
+        bot.tick()
+        self.assertIsNone(self.engine.position_for(market.slug))
+        self.assertTrue(any("harga rata-rata" in m and "minimum" in m for m in self.tg.messages))
+
+    def test_entry_depth_caps_stake(self):
+        market = make_market()
+        bot = self.make_bot(market, {"Up": 0.55, "Down": 0.45})
+        bot.cfg.use_depth = True
+        bot.odds.fill_plan = lambda market, side, stake: (0.55, 5.0, 9.09)
+        bot.tick()
+        pos = self.engine.position_for(market.slug)
+        self.assertAlmostEqual(pos["stake"], 5.0)
+        self.assertAlmostEqual(pos["odds"], 0.55)
+
+    def test_entry_depth_above_cap_is_skipped(self):
+        market = make_market()
+        bot = self.make_bot(market, {"Up": 0.55, "Down": 0.45})
+        bot.cfg.use_depth = True
+        bot.odds.fill_plan = lambda market, side, stake: (0.65, 10.0, 15.38)
+        bot.tick()
+        self.assertIsNone(self.engine.position_for(market.slug))
 
     def test_entry_then_settle(self):
         market = make_market()
@@ -256,6 +341,33 @@ class TestBotFlow(unittest.TestCase):
         bot.tick()
         self.assertIn("Daily PnL", bot.daily_text(7))
 
+    def test_strategy_text_shows_inactive(self):
+        bot = self.make_bot(make_market(), {"Up": 0.55, "Down": 0.45})
+        self.runtime.spec = StrategySpec("test", 20, 2.0, "breakout", 0.60, enabled=False)
+        text = bot.strategy_text()
+        self.assertIn("Nonaktif", text)
+        self.assertIn("⏸️", text)
+        self.assertIn("Aktif 0", text)
+
+    def test_report_markdown_contains_summary(self):
+        bot = self.make_bot(make_market(), {"Up": 0.55, "Down": 0.45})
+        bot.tick()
+        md = bot.report_markdown()
+        self.assertIn("# Laporan Trading", md)
+        self.assertIn("## Ringkasan", md)
+        self.assertIn("Profit factor", md)
+        self.assertIn("PnL harian", md)
+        self.assertIn("Daftar trade", md)
+
+    def test_entry_window_blocks_outside_seconds(self):
+        market = make_market(start_ts=int(time.time()))  # candle sinyal ~ sekarang
+        bot = self.make_bot(market, {"Up": 0.55, "Down": 0.45})
+        self.runtime.spec = StrategySpec(
+            "win", 20, 2.0, "breakout", 0.60, entry_min_seconds=60, entry_max_seconds=150
+        )
+        bot.tick()
+        self.assertIsNone(self.engine.position_for(market.slug))
+
     def test_disabled_strategy_does_not_enter(self):
         market = make_market()
         bot = self.make_bot(market, {"Up": 0.55, "Down": 0.45})
@@ -375,6 +487,14 @@ class TestBotFlow(unittest.TestCase):
             "RSI5 momentum", spec_label(StrategySpec("x", 5, 2.0, "rsi-momentum", 0.60, 30, 70, 5))
         )
         self.assertIn("BB+RSI confirm", spec_label(StrategySpec("z", 20, 2.0, "bb-rsi-confirm", 1.01, 30, 70, 5)))
+        self.assertIn(
+            "entry candle 60-150s",
+            spec_label(StrategySpec("w", 20, 2.0, "breakout", 0.60, entry_min_seconds=60, entry_max_seconds=150)),
+        )
+        self.assertIn(
+            "pola hammer",
+            spec_label(StrategySpec("p", 20, 2.0, "candle-pattern", 0.60, pattern="hammer")),
+        )
 
     def test_commands_help_lists_everything(self):
         market = make_market()

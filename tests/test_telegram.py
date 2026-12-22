@@ -36,6 +36,22 @@ class TestTelegramQueue(unittest.TestCase):
     def test_send_without_token_is_noop(self):
         self.assertFalse(Telegram("").send("hi"))
 
+    def test_send_document_posts_multipart(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        tg = Telegram("token", "123")
+        with patch("btc_updown.notify.telegram.httpx.post") as post:
+            post.return_value = SimpleNamespace(status_code=200)
+            self.assertTrue(tg.send_document("report.md", "# isi", caption="laporan"))
+        args, kwargs = post.call_args
+        self.assertIn("sendDocument", args[0])
+        self.assertEqual(kwargs["data"]["chat_id"], "123")
+        self.assertEqual(kwargs["files"]["document"][0], "report.md")
+
+    def test_send_document_without_token_is_noop(self):
+        self.assertFalse(Telegram("").send_document("report.md", "isi"))
+
     def test_drain_advances_offset(self):
         tg = Telegram("token")
         calls = []

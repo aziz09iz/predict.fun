@@ -25,6 +25,7 @@ from .feeds.http import HttpError, get_json
 from .feeds.predictfun import PredictFunClient, aligned_start
 from .indicators import bollinger, ema, roc, rsi
 from .models import DOWN, UP, Candle
+from .patterns import PATTERN_DIRECTIONS, detect_pattern
 
 BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
 
@@ -113,6 +114,11 @@ class Variant:
     vol_mult: float = 1.5  # volume candle harus > vol_mult x rata-rata
     width_min: float = 0.0  # lebar BB minimum (% harga) untuk bb-width
     width_max: float = 999.0  # lebar BB maksimum (% harga)
+    min_odds: float = 0.0  # khusus mode "favorite": odds minimum sisi favorit
+    pattern: str = ""  # khusus mode "candle-pattern": nama pola (patterns.py)
+    min_price: float = 0.0  # odds minimum saat entry (filter harga bawah)
+    entry_min: int = 0  # jendela entry min (detik sejak market dibuka, waktu open candle)
+    entry_max: int = 0  # jendela entry max (0 = tanpa batas)
 
 
 DEFAULT_VARIANTS = [
@@ -199,6 +205,50 @@ def research_variants() -> list[Variant]:
                     20, 2.0, "bb-width", mp, width_min=wmin, width_max=wmax,
                 )
             )
+
+    # 4) RSI dip: oversold moderat = lanjut turun, ekstrem = pantulan.
+    for low, high in ((20, 30), (25, 35), (20, 35)):
+        for mp in (0.60, 1.01):
+            out.append(
+                Variant(
+                    f"RSI5 dip {low}/{high} {'60c' if mp < 1 else 'nolim'}",
+                    5, 2.0, "rsi-dip", mp, low, high, 5,
+                )
+            )
+
+    # 5) Beli sisi favorit (harga tinggi) - dari temuan paper: odds >= 0.90.
+    for min_odds in (0.85, 0.90, 0.95):
+        out.append(Variant(f"Favorite >= {min_odds:.2f}", 20, 2.0, "favorite", 1.01, min_odds=min_odds))
+    return out
+
+
+def candle_variants() -> list[Variant]:
+    """Scan semua pola candle (``patterns.PATTERN_DIRECTIONS``).
+
+    Tiap pola diuji dalam 4 konfigurasi:
+    - ``<=60``: semua waktu, odds 0-0.60
+    - ``<=60 45c``: odds 0.45-0.60
+    - ``<=60 win``: jendela entry candle 60-150s
+    - ``<=60 win 45c``: jendela entry + odds 0.45-0.60 (setara config paper)
+    """
+    out = []
+    for name in PATTERN_DIRECTIONS:
+        out.append(Variant(f"Pola {name} <=60", 20, 2.0, "candle-pattern", 0.60, pattern=name))
+        out.append(
+            Variant(f"Pola {name} <=60 45c", 20, 2.0, "candle-pattern", 0.60, pattern=name, min_price=0.45)
+        )
+        out.append(
+            Variant(
+                f"Pola {name} <=60 win", 20, 2.0, "candle-pattern", 0.60,
+                pattern=name, entry_min=60, entry_max=150,
+            )
+        )
+        out.append(
+            Variant(
+                f"Pola {name} <=60 win 45c", 20, 2.0, "candle-pattern", 0.60,
+                pattern=name, min_price=0.45, entry_min=60, entry_max=150,
+            )
+        )
     return out
 
 
@@ -234,6 +284,17 @@ def iter_candidates(
         if end is not None and close_ts >= end:
             continue
         slug = f"btc-updown-5m-{start_market}"
+        if variant.entry_min or variant.entry_max:
+            sec_into = candle.ts - start_market
+            if sec_into < variant.entry_min or (variant.entry_max and sec_into > variant.entry_max):
+                continue
+
+        if variant.mode == "candle-pattern":
+            # Semua pola hanya melihat maksimal 3 candle terakhir.
+            if not detect_pattern(candles[max(0, i - 2): i + 1], variant.pattern):
+                continue
+            yield slug, candle, PATTERN_DIRECTIONS[variant.pattern], None
+            continue
 
         if variant.mode in ALWAYS_MODES:
             if slug in seen:
@@ -248,6 +309,24 @@ def iter_candidates(
                 up = candle.close >= prev
                 side = (UP if up else DOWN) if variant.mode == "follow" else (DOWN if up else UP)
             yield slug, candle, side, None
+            continue
+
+        if variant.mode == "rsi-dip":
+            value = rsi(closes[: i + 1], variant.period)
+            if value is None:
+                continue
+            if variant.low <= value < variant.high:
+                side = DOWN
+            elif 100 - variant.high < value <= 100 - variant.low:
+                side = UP
+            else:
+                continue
+            yield slug, candle, side, None
+            continue
+
+        if variant.mode == "favorite":
+            # Sisi dipilih di simulate() dari odds; di sini hanya kandidat.
+            yield slug, candle, None, None
             continue
 
         if variant.mode in RSI_MODES:
@@ -406,11 +485,25 @@ def simulate(
         if market is None or market.resolved is None:
             result.missing += 1
             continue
-        odds = price_at(market.history.get(side, []), candle.ts + 60)
+        if variant.mode == "favorite":
+            picks = []
+            for candidate in (UP, DOWN):
+                price = price_at(market.history.get(candidate, []), candle.ts + 60)
+                if price is not None and 0 < price < 1 and price >= variant.min_odds:
+                    picks.append((candidate, price))
+            if not picks:
+                result.skips += 1
+                continue
+            side, odds = max(picks, key=lambda item: item[1])
+        else:
+            odds = price_at(market.history.get(side, []), candle.ts + 60)
         if odds is None or not (0 < odds < 1):
             result.missing += 1
             continue
         if odds > variant.max_price:
+            result.skips += 1
+            continue
+        if variant.min_price and odds < variant.min_price:
             result.skips += 1
             continue
         won = side == market.resolved
@@ -661,8 +754,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stake", type=float, default=10.0)
     parser.add_argument("--sleep", type=float, default=0.15, help="jeda antar request ke Predict.fun")
     parser.add_argument("--max-markets", type=int, default=0, help="batasi jumlah market (0 = semua)")
-    parser.add_argument("--preset", choices=["default", "rsi", "rsi-bb", "extra", "research", "all"], default="default",
-                        help="set varian: default, rsi, rsi-bb, extra (EMA/ROC), research (volume/width), all")
+    parser.add_argument("--preset", choices=["default", "rsi", "rsi-bb", "extra", "research", "candle", "all"], default="default",
+                        help="set varian: default, rsi, rsi-bb, extra (EMA/ROC), research (volume/width), candle (pola candle), all")
     parser.add_argument("--csv", default="", help="simpan daftar trade ke CSV")
     parser.add_argument("--cache", default="", help="file cache data market (JSON) agar iterasi cepat")
     parser.add_argument("--walk-forward", action="store_true",
@@ -679,7 +772,8 @@ def main(argv: list[str] | None = None) -> int:
         "rsi-bb": rsi_bb_variants(),
         "extra": extra_variants(),
         "research": research_variants(),
-        "all": DEFAULT_VARIANTS + rsi_variants() + rsi_bb_variants() + extra_variants() + research_variants(),
+        "candle": candle_variants(),
+        "all": DEFAULT_VARIANTS + rsi_variants() + rsi_bb_variants() + extra_variants() + research_variants() + candle_variants(),
     }[args.preset]
     variants = list(variants)
     if not args.no_baseline and not any(v.mode == "always-up" for v in variants):

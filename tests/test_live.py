@@ -93,7 +93,6 @@ class FakeClient:
         self.state = {"amountFilled": str(0), "status": "OPEN", "id": "oid-1",
                       "order": {"makerAmount": str(5 * WEI), "takerAmount": str(10 * WEI)}}
         self.fail_unauthorized_once = False
-        self.positions_data = []
 
     def auth_message(self):
         return "login message"
@@ -120,9 +119,6 @@ class FakeClient:
     def remove_orders(self, ids, jwt):
         self.removed.append(ids)
         return {"removed": ids}
-
-    def positions(self, address, first=100, include_lost=True):
-        return self.positions_data
 
 
 class TestHelpers(unittest.TestCase):
@@ -395,31 +391,6 @@ class TestLiveEngine(unittest.TestCase):
         market.resolved_outcome = "Down"
         self.assertIsNone(engine.redeem(market))
         self.assertEqual(builder.redeemed, [])
-
-    def test_reconcile_matches_positions(self):
-        client, _b, engine = self.make()
-        engine.open_position("m1", "Up", 0.5, 5.0, token="11", market=client.fetch_market("m1"))
-        client.state["amountFilled"] = str(10 * WEI)
-        engine.sync_resting()
-        client.positions_data = [
-            {"market": {"slug": "m1"}, "outcome": {"indexSet": 1}, "amount": str(10 * WEI)},
-        ]
-        info = engine.reconcile()
-        self.assertEqual(info["checked"], 1)
-        self.assertEqual(info["mismatches"], [])
-
-    def test_reconcile_detects_mismatch(self):
-        client, _b, engine = self.make()
-        engine.open_position("m1", "Up", 0.5, 5.0, token="11", market=client.fetch_market("m1"))
-        client.state["amountFilled"] = str(10 * WEI)
-        engine.sync_resting()
-        client.positions_data = [
-            {"market": {"slug": "m1"}, "outcome": {"indexSet": 1}, "amount": str(7 * WEI)},
-        ]
-        info = engine.reconcile()
-        self.assertEqual(len(info["mismatches"]), 1)
-        self.assertAlmostEqual(info["mismatches"][0]["onchain"], 7.0)
-
 
 if __name__ == "__main__":
     unittest.main()

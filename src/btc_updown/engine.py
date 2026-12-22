@@ -400,5 +400,11 @@ class PaperEngine:
             )
         return "\n".join(lines)
 
+    def all_positions(self, account: str | None = None) -> list[sqlite3.Row]:
+        """Semua baris posisi (untuk laporan), urut dari yang terlama."""
+        return self.db.execute(
+            "SELECT * FROM positions WHERE account = ? ORDER BY id", (account or self.account,)
+        ).fetchall()
+
     def close(self) -> None:
         self.db.close()

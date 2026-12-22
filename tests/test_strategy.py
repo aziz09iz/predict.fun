@@ -203,5 +203,138 @@ class TestTrendModes(unittest.TestCase):
         self.assertEqual(d.side, DOWN)
 
 
+class TestDipMode(unittest.TestCase):
+    # RSI5 = 20 (1 naik, 4 turun) -> zona dip moderat -> DOWN.
+    DIP = [100.0, 101.0, 100.0, 99.0, 98.0, 97.0]
+    # RSI5 = 75 (3 naik, 1 turun) -> zona pantulan atas -> UP.
+    BOUNCE = [100.0, 101.0, 102.0, 103.0, 102.0, 102.0]
+
+    def test_moderate_oversold_goes_down(self):
+        d = evaluate(self.DIP, BOTH_ODDS, 0.60, 5, 2.0, "rsi-dip", 20, 30)
+        self.assertEqual(d.action, "enter")
+        self.assertEqual(d.side, DOWN)
+
+    def test_extreme_oversold_is_ignored(self):
+        d = evaluate([100.0 - i for i in range(10)], BOTH_ODDS, 0.60, 5, 2.0, "rsi-dip", 20, 30)
+        self.assertEqual(d.action, "none")
+
+    def test_overbought_zone_goes_up(self):
+        d = evaluate(self.BOUNCE, BOTH_ODDS, 0.60, 5, 2.0, "rsi-dip", 20, 30)
+        self.assertEqual(d.side, UP)
+
+    def test_respects_odds_limit(self):
+        d = evaluate(self.DIP, odds({"Down": 0.75}), 0.60, 5, 2.0, "rsi-dip", 20, 30)
+        self.assertEqual(d.action, "skip")
+
+
+class TestFavoriteMode(unittest.TestCase):
+    def test_buys_high_priced_side(self):
+        d = evaluate([100.0] * 25, odds({"Up": 0.92, "Down": 0.08}), 1.01, 20, 2.0, "favorite",
+                     30, 70, 14, 0.90)
+        self.assertEqual(d.side, UP)
+
+    def test_no_side_above_threshold(self):
+        d = evaluate([100.0] * 25, odds({"Up": 0.60, "Down": 0.40}), 1.01, 20, 2.0, "favorite",
+                     30, 70, 14, 0.90)
+        self.assertEqual(d.action, "none")
+
+    def test_picks_higher_odds(self):
+        d = evaluate([100.0] * 25, odds({"Up": 0.88, "Down": 0.93}), 1.01, 20, 2.0, "favorite",
+                     30, 70, 14, 0.85)
+        self.assertEqual(d.side, DOWN)
+
+    def test_config_parses_min_odds(self):
+        from btc_updown.config import parse_strategy_dict
+
+        spec = parse_strategy_dict({"name": "F", "mode": "favorite", "min_odds": 0.9})
+        self.assertEqual(spec.min_odds, 0.9)
+
+
+class TestRSI14Down(unittest.TestCase):
+    # RSI14 = 33.2 (5 naik, 10 turun)
+    MID = [100.0, 101.0, 100.0, 99.0, 100.0, 99.0, 98.0, 99.0, 98.0, 97.0,
+           98.0, 97.0, 96.0, 97.0, 96.0, 95.0]
+
+    def test_enters_down_in_zone(self):
+        d = evaluate(self.MID, BOTH_ODDS, 0.60, 20, 2.0, "rsi14-down", 30, 45, 14)
+        self.assertEqual(d.action, "enter")
+        self.assertEqual(d.side, DOWN)
+
+    def test_min_price_filter_skips_cheap_side(self):
+        d = evaluate(self.MID, odds({"Down": 0.40}), 0.60, 20, 2.0, "rsi14-down",
+                     30, 45, 14, 0.0, 0.45)
+        self.assertEqual(d.action, "skip")
+        self.assertIn("minimum", d.reason)
+
+    def test_config_parses_entry_window(self):
+        from btc_updown.config import parse_strategy_dict
+
+        spec = parse_strategy_dict(
+            {"name": "W", "entry_min_seconds": 60, "entry_max_seconds": 150}
+        )
+        self.assertEqual((spec.entry_min_seconds, spec.entry_max_seconds), (60, 150))
+
+    def test_config_parses_min_price(self):
+        from btc_updown.config import parse_strategy_dict
+
+        spec = parse_strategy_dict({"name": "D", "mode": "rsi14-down", "min_price": 0.45})
+        self.assertEqual(spec.min_price, 0.45)
+
+
+class TestCandlePatternMode(unittest.TestCase):
+    def _candles(self):
+        from btc_updown.models import Candle
+
+        # BEAR besar lalu BULL yang menelan body-nya -> engulfing-bull
+        return [
+            Candle(0, 100, 100.5, 96.5, 97),
+            Candle(60, 96.5, 101.5, 96, 101),
+        ]
+
+    def test_bullish_pattern_enters_up(self):
+        d = evaluate(self._candles(), BOTH_ODDS, 0.60, mode="candle-pattern", pattern="engulfing-bull")
+        self.assertEqual(d.action, "enter")
+        self.assertEqual(d.side, UP)
+        self.assertIn("engulfing-bull", d.reason)
+
+    def test_bearish_pattern_enters_down(self):
+        from btc_updown.models import Candle
+
+        candles = [
+            Candle(0, 100, 100.5, 96.5, 97),
+            Candle(60, 96.5, 101.5, 96, 101),  # bull
+            Candle(120, 101, 101.5, 94.5, 95),  # bear engulfs
+        ]
+        d = evaluate(candles, BOTH_ODDS, 0.60, mode="candle-pattern", pattern="engulfing-bear")
+        self.assertEqual(d.action, "enter")
+        self.assertEqual(d.side, DOWN)
+
+    def test_pattern_not_matched_is_none(self):
+        d = evaluate(self._candles(), BOTH_ODDS, 0.60, mode="candle-pattern", pattern="hammer")
+        self.assertEqual(d.action, "none")
+        self.assertIn("hammer", d.reason)
+
+    def test_unknown_pattern_is_none(self):
+        d = evaluate(self._candles(), BOTH_ODDS, 0.60, mode="candle-pattern", pattern="ngawur")
+        self.assertEqual(d.action, "none")
+
+    def test_requires_ohlc_candles(self):
+        d = evaluate([100.0, 101.0], BOTH_ODDS, 0.60, mode="candle-pattern", pattern="engulfing-bull")
+        self.assertEqual(d.action, "none")
+        self.assertIn("OHLC", d.reason)
+
+    def test_respects_odds_limit(self):
+        d = evaluate(self._candles(), odds({"Up": 0.75}), 0.60, mode="candle-pattern",
+                     pattern="engulfing-bull")
+        self.assertEqual(d.action, "skip")
+
+    def test_config_parses_pattern(self):
+        from btc_updown.config import parse_strategy_dict
+
+        spec = parse_strategy_dict({"name": "P", "mode": "candle-pattern", "pattern": "hammer"})
+        self.assertEqual(spec.mode, "candle-pattern")
+        self.assertEqual(spec.pattern, "hammer")
+
+
 if __name__ == "__main__":
     unittest.main()
