@@ -147,9 +147,10 @@ trade, lalu rugi -$209 pada 160 trade berikutnya - contoh sampel kecil menyesatk
 
 1. **Harga backtest bukan ask.** Backtest memakai metrik `chance` timeseries
    Predict: hanya 2-3 titik per market (jarak 2 menit), granularitas 1%, dan
-   bisa 60 detik lebih tua dari sinyal (rata-rata meleset ±0,11 dari ask yang
-   dibayar). Backtest juga tanpa fee. Akibatnya, pada periode live yang sama,
-   trade backtest dan trade paper hampir tidak tumpang tindih:
+   bisa 60 detik lebih tua dari sinyal (rata-rata meleset 0,11 dari ask yang
+   dibayar saat titik seumur sinyal, 0,15 saat 60 detik lebih tua). Backtest
+   juga tanpa fee. Akibatnya, pada periode live yang sama, trade backtest dan
+   trade paper hampir tidak tumpang tindih:
 
    | Strategi | Paper WR (N) | Backtest WR (N) | Sama | Hanya paper | Hanya backtest |
    |---|---:|---:|---:|---:|---:|
@@ -160,9 +161,11 @@ trade, lalu rugi -$209 pada 160 trade berikutnya - contoh sampel kecil menyesatk
    | `tweezer-bottom` | 51.3% (78) | 68.8% (48) | 30 | 48 | 18 (WR 83.3%) |
    | `RSI14 down 30-45` | 46.9% (160) | 57.1% (161) | 58 | 102 | 103 (WR 66.0%) |
 
-   "Hanya backtest" = kejadian yang menurut timeseries dihargai 0,45-0,60,
-   tapi ask asli di luar rentang itu sehingga tidak pernah dibeli. Kelompok
-   inilah yang menang 66-100% dan menggelembungkan PF backtest.
+   "Hanya backtest" = menurut timeseries dihargai 0,45-0,60, tapi bot tidak
+   pernah membelinya. 70 dari 167 tercatat di log: 59 dilewati karena ask asli
+   >0,60 (kelompok ini menang 91,5%) dan 11 karena ask asli <0,45. 97 sisanya
+   tidak tercatat (alert skip hanya sekali per market+sisi) dan menang 66%.
+   Jadi backtest "membeli" murah kejadian yang sudah dihargai pasar >0,60.
 2. **Filter odds ≤60¢ memilih sinyal yang tidak disetujui pasar.** Akurasi arah
    sinyal stabil selama 8 minggu (1 Nov-26 Des, candle Binance, jendela 60-150s),
    tapi trade hanya terjadi saat odds 0,45-0,60:
