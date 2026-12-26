@@ -112,26 +112,77 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 
 ### Yang aktif sekarang
 
-`config.yaml` - 7 akun paper (6 aktif, 1 nonaktif), semua dengan odds entry
-0.45-0.60 dan jendela entry candle 60-150s (entry aktual ~120-210s setelah market
-dibuka):
+`config.yaml` - 3 akun paper pola candle, semua dengan odds entry 0.45-0.60 dan
+jendela entry candle 60-150s (entry aktual ~120-210s setelah market dibuka):
 
 | Strategi | Mode | Parameter | Status |
 |---|---|---|---|
-| `RSI14 down 30-45 · 45-60c` | rsi14-down | RSI14 30-45 → DOWN | ✅ aktif |
-| `Pola marubozu-bull · 45-60c` | candle-pattern | pola `marubozu-bull` → UP | ✅ aktif |
 | `Pola engulfing-bull · 45-60c` | candle-pattern | pola `engulfing-bull` → UP | ✅ aktif |
-| `Pola tweezer-bottom · 45-60c` | candle-pattern | pola `tweezer-bottom` → UP | ✅ aktif |
 | `Pola marubozu-bear · 45-60c` | candle-pattern | pola `marubozu-bear` → DOWN | ✅ aktif |
 | `Pola tweezer-top · 45-60c` | candle-pattern | pola `tweezer-top` → DOWN | ✅ aktif |
-| `Up 45-60c` | always-up | beli UP saat odds 0.45-0.60 | ⏸️ nonaktif |
 
-Evaluasi `RSI14 down` + `Up 45-60c` pasca-restart 21-12-2026 21:21 WIB (179 trade,
-86W/93L, WR 48.0%, PF 0.82, PnL -$174.51): `RSI14 down` positif (43 trade, WR 55.8%,
-PF 1.16, +$30.34) tetapi belum signifikan; `Up 45-60c` rugi (136 trade, WR 45.6%,
-PF 0.73, -$204.85) sehingga dinonaktifkan.
+#### Evaluasi paper 93 jam (22-12-2026 21:26 → 26-12-2026 18:27 WIB)
 
-#### Riset pola candle (backtest 336 jam / 14 hari)
+Ask asli + depth + latensi 0.5s + fee Predict, semua settle resmi
+(`market-resolved`), stake $10 per trade.
+
+| Strategi | N | Win | Avg odds | BE WR | PF | PnL | Keputusan |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `Pola marubozu-bear · 45-60c` | 47 | 61.7% | 0.54 | 54.9% | 1.34 | +$61.60 | dipertahankan |
+| `Pola engulfing-bull · 45-60c` | 91 | 57.1% | 0.54 | 54.5% | 1.11 | +$44.29 | dipertahankan |
+| `Pola tweezer-top · 45-60c` | 97 | 55.7% | 0.52 | 52.9% | 1.09 | +$38.89 | dipertahankan |
+| `Pola marubozu-bull · 45-60c` | 46 | 52.2% | 0.52 | 53.3% | 0.94 | -$12.70 | dihapus |
+| `Pola tweezer-bottom · 45-60c` | 78 | 51.3% | 0.53 | 53.4% | 0.92 | -$29.94 | dihapus |
+| `RSI14 down 30-45 · 45-60c` | 160 | 46.9% | 0.53 | 53.7% | 0.76 | -$209.38 | dihapus |
+
+`Up 45-60c` (off sejak 22-12, WR 45.6%, PF 0.73) ikut dihapus. Riwayat trade akun
+yang dihapus tetap tersimpan di `data/paper.db` (tidak tampil di laporan).
+
+**BE WR** = win rate impas pada odds rata-rata termasuk fee. Tiga akun yang
+dipertahankan **belum terbukti profit**: win rate-nya hanya 2-7 poin di atas BE
+dengan N 47-97 (standard error 5-7 poin). `RSI14 down` sempat +$30 setelah 43
+trade, lalu rugi -$209 pada 160 trade berikutnya - contoh sampel kecil menyesatkan.
+
+#### Mengapa hasil paper jauh di bawah backtest
+
+1. **Harga backtest bukan ask.** Backtest memakai metrik `chance` timeseries
+   Predict: hanya 2-3 titik per market (jarak 2 menit), granularitas 1%, dan
+   bisa 60 detik lebih tua dari sinyal (rata-rata meleset ±0,11 dari ask yang
+   dibayar). Backtest juga tanpa fee. Akibatnya, pada periode live yang sama,
+   trade backtest dan trade paper hampir tidak tumpang tindih:
+
+   | Strategi | Paper WR (N) | Backtest WR (N) | Sama | Hanya paper | Hanya backtest |
+   |---|---:|---:|---:|---:|---:|
+   | `engulfing-bull` | 57.1% (91) | 65.3% (49) | 35 | 56 | 14 (WR 78.6%) |
+   | `marubozu-bear` | 61.7% (47) | 84.2% (19) | 10 | 37 | 9 (WR 100%) |
+   | `tweezer-top` | 55.7% (97) | 67.5% (40) | 34 | 63 | 6 (WR 100%) |
+   | `marubozu-bull` | 52.2% (46) | 65.6% (32) | 15 | 31 | 17 (WR 88.2%) |
+   | `tweezer-bottom` | 51.3% (78) | 68.8% (48) | 30 | 48 | 18 (WR 83.3%) |
+   | `RSI14 down 30-45` | 46.9% (160) | 57.1% (161) | 58 | 102 | 103 (WR 66.0%) |
+
+   "Hanya backtest" = kejadian yang menurut timeseries dihargai 0,45-0,60,
+   tapi ask asli di luar rentang itu sehingga tidak pernah dibeli. Kelompok
+   inilah yang menang 66-100% dan menggelembungkan PF backtest.
+2. **Filter odds ≤60¢ memilih sinyal yang tidak disetujui pasar.** Akurasi arah
+   sinyal stabil selama 8 minggu (1 Nov-26 Des, candle Binance, jendela 60-150s),
+   tapi trade hanya terjadi saat odds 0,45-0,60:
+
+   | Sinyal | Arah benar 1 Nov-8 Des | 8-22 Des | 22-26 Des (live) | WR trade paper |
+   |---|---:|---:|---:|---:|
+   | `marubozu-bull` → UP | 71.6% | 74.3% | 74.7% | 52.2% |
+   | `marubozu-bear` → DOWN | 74.1% | 73.3% | 77.5% | 61.7% |
+   | `engulfing-bull` → UP | 61.6% | 64.0% | 65.9% | 57.1% |
+   | `tweezer-top` → DOWN | 50.2% | 52.5% | 49.0% | 55.7% |
+   | `tweezer-bottom` → UP | 46.2% | 50.7% | 47.5% | 51.3% |
+   | RSI14 30-45 → DOWN | 66.8% | 64.8% | 61.3% | 46.9% |
+
+   Kejadian yang disetujui pasar dihargai >0,60 (dilewati), sedangkan subset
+   yang dihargai ≤0,60 hasilnya mendekati lempar koin dikurangi fee.
+
+Kesimpulan: PF 1,5-2,0 pada tabel riset di bawah adalah overestimate; angka
+paper di atas yang valid. Backtest berikutnya harus divalidasi dengan ask asli.
+
+#### Riset pola candle (backtest 336 jam - tidak tervalidasi)
 
 Data: candle Binance 1m + odds Predict timeseries (`--preset candle`), 4040 market
 tersimpan di cache, stake $10, odds entry 0.45-0.60, jendela entry candle 60-150s.
@@ -169,6 +220,8 @@ memberi peringatan).
 Temuan riset (24-48 jam data historis): varian **momentum/continuation**
 konsisten positif, sedangkan **reversal** (BB reversal, RSI reversal, fade,
 RSI band reversal) konsisten rugi. Filter odds ≤60¢ menaikkan ROI per trade.
+Catatan 26-12: pada data Predict dengan ask asli, filter ≤60¢ belum terbukti
+menaikkan ROI (lihat "Mengapa hasil paper jauh di bawah backtest").
 
 ### Format `strategies` di `config.yaml`
 
@@ -264,8 +317,12 @@ Test:
 - `--walk-forward`: pilih parameter di train, ukur di test (out-of-sample) + baseline always-UP.
 - Kolom **Edge** = `win% − avg odds`; **PF** = profit factor; **DD** = max drawdown.
 
-Catatan: odds historis adalah harga mid/trade (bukan ask penuh), jadi hasil
-backtest cenderung optimistis dibanding bot live yang memakai ask order book.
+Catatan: odds historis adalah metrik `chance` timeseries (bukan ask order
+book, tanpa fee), jadi hasil backtest cenderung optimistis dibanding bot live
+yang memakai ask asli. Pada periode 22-26 Des 2026 trade backtest dan trade
+paper hampir tidak tumpang tindih (lihat "Mengapa hasil paper jauh di bawah
+backtest"). Gunakan backtest ini untuk menyaring sinyal, lalu wajib validasi
+ulang di paper dengan ask asli sebelum menaikkan stake.
 
 ## Konfigurasi
 

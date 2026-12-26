@@ -18,65 +18,28 @@ paper:
 
 # Satu akun paper per strategi.
 strategies:
-  # Dipilih dari 1018 trade paper unik (ask asli + fee), valid di train & test.
-  # Filter jendela entry candle 60-150s: win 74.7%->62.5%, PF 1.70->1.31 (vs semua PF 0.94->0.85).
-  # Catatan: jendela diukur dari waktu open candle sinyal, jadi entry aktual
-  # terjadi ~120-210s setelah market 5 menit dibuka.
-  - name: RSI14 down 30-45 · 45-60c
-    mode: rsi14-down
-    period: 20
-    mult: 2.0
-    max_price: 0.60
-    min_price: 0.45
-    low: 30
-    high: 45
-    rsi_period: 14
-    entry_min_seconds: 60   # jendela entry candle 60-150s (entry aktual 120-210s)
-    entry_max_seconds: 150
-    enabled: true
-  # Up 45-60c dinonaktifkan: pasca-update 136 trade, WR 45.6%, PF 0.73, -$204.85
-  # (breakeven WR 53.5%; selalu UP = ikut arah market + bayar fee).
-  - name: Up 45-60c
-    mode: always-up
-    period: 20
-    mult: 2.0
-    max_price: 0.60
-    min_price: 0.45
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: false
-
-  # -- Pola candle: top 5 dari backtest 336 jam (14 hari) -------------------
-  # Data: candle Binance 1m + odds Predict timeseries, odds entry 0.45-0.60,
-  # jendela entry candle 60-150s. Lihat data/candle_backtest_336.log.
-  # Metrik "45c win" (N, win rate, PF, train/test 168h):
-  #   marubozu-bull   N=131 69.5% PF 2.04 (3.55 / 1.23)
-  #   engulfing-bull  N=219 66.2% PF 1.83 (1.93 / 1.72)
-  #   tweezer-bottom  N=158 64.6% PF 1.71 (1.95 / 1.52)
-  #   marubozu-bear   N=109 61.5% PF 1.48 (1.36 / 1.61)
-  #   tweezer-top     N=157 61.8% PF 1.48 (1.11 / 1.81)
-  - name: Pola marubozu-bull · 45-60c
-    mode: candle-pattern
-    pattern: marubozu-bull
-    max_price: 0.60
-    min_price: 0.45
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: true
+  # Catatan: jendela entry diukur dari waktu open candle sinyal, jadi entry
+  # aktual terjadi ~120-210s setelah market 5 menit dibuka.
+  #
+  # Evaluasi paper 93 jam (22-12 21:26 -> 26-12 18:27 WIB, ask asli + depth +
+  # fee, semua settle resmi). Tiga pola ini plus, tapi belum signifikan
+  # (breakeven WR ~53-55% pada odds 0.52-0.54):
+  #   engulfing-bull  N=91  WR 57.1% PF 1.11  +$44.29
+  #   marubozu-bear   N=47  WR 61.7% PF 1.34  +$61.60
+  #   tweezer-top     N=97  WR 55.7% PF 1.09  +$38.89
+  # Dihapus 26-12-2026 karena rugi pada periode yang sama:
+  #   RSI14 down 30-45  N=160 WR 46.9% PF 0.76  -$209.38
+  #   tweezer-bottom    N=78  WR 51.3% PF 0.92  -$29.94
+  #   marubozu-bull     N=46  WR 52.2% PF 0.94  -$12.70
+  #   Up 45-60c         WR 45.6% PF 0.73 (off sejak 22-12)
+  # Backtest timeseries Predict (PF 1.5-2.0) tidak terbukti: "chance" bukan ask
+  # order book (2-3 titik per market, bisa 60 detik basi). Lihat README.
   - name: Pola engulfing-bull · 45-60c
     mode: candle-pattern
     pattern: engulfing-bull
     max_price: 0.60
     min_price: 0.45
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: true
-  - name: Pola tweezer-bottom · 45-60c
-    mode: candle-pattern
-    pattern: tweezer-bottom
-    max_price: 0.60
-    min_price: 0.45
-    entry_min_seconds: 60
+    entry_min_seconds: 60   # jendela entry candle 60-150s (entry aktual 120-210s)
     entry_max_seconds: 150
     enabled: true
   - name: Pola marubozu-bear · 45-60c

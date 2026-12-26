@@ -422,14 +422,14 @@ class Bot:
             ask = fresh
             if runtime.spec.max_price < 1 and ask > runtime.spec.max_price:
                 self.notify(
-                    f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): odds {ask:.2f} > batas "
+                    f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): odds {ask:.2f} &gt; batas "
                     f"{runtime.spec.max_price:.2f} setelah latensi {self.cfg.latency_seconds:g}s",
                     "skip",
                 )
                 return
             if runtime.spec.min_price > 0 and ask < runtime.spec.min_price:
                 self.notify(
-                    f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): odds {ask:.2f} < minimum "
+                    f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): odds {ask:.2f} &lt; minimum "
                     f"{runtime.spec.min_price:.2f} setelah latensi {self.cfg.latency_seconds:g}s",
                     "skip",
                 )
@@ -442,14 +442,14 @@ class Bot:
                     if avg > runtime.spec.max_price:
                         self.notify(
                             f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): harga rata-rata "
-                            f"{avg:.2f} > batas {runtime.spec.max_price:.2f}",
+                            f"{avg:.2f} &gt; batas {runtime.spec.max_price:.2f}",
                             "skip",
                         )
                         return
                     if runtime.spec.min_price > 0 and avg < runtime.spec.min_price:
                         self.notify(
                             f"⏭️ Entry dilewati ({esc(runtime.spec.name)}): harga rata-rata "
-                            f"{avg:.2f} < minimum {runtime.spec.min_price:.2f}",
+                            f"{avg:.2f} &lt; minimum {runtime.spec.min_price:.2f}",
                             "skip",
                         )
                         return

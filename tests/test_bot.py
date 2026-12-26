@@ -128,7 +128,8 @@ class TestBotFlow(unittest.TestCase):
         with patch("btc_updown.bot.time.sleep"):
             bot.tick()
         self.assertIsNone(self.engine.position_for(market.slug))
-        self.assertTrue(any("setelah latensi" in m for m in self.tg.messages))
+        # Tanda pembanding harus entity HTML, kalau tidak Telegram menolak (HTTP 400).
+        self.assertTrue(any("&gt; batas" in m and "setelah latensi" in m for m in self.tg.messages))
 
     def test_entry_min_price_checked_after_latency(self):
         market = make_market()
@@ -152,7 +153,7 @@ class TestBotFlow(unittest.TestCase):
         with patch("btc_updown.bot.time.sleep"):
             bot.tick()
         self.assertIsNone(self.engine.position_for(market.slug))
-        self.assertTrue(any("minimum" in m and "setelah latensi" in m for m in self.tg.messages))
+        self.assertTrue(any("&lt; minimum" in m and "setelah latensi" in m for m in self.tg.messages))
 
     def test_entry_depth_below_min_price_is_skipped(self):
         market = make_market()
@@ -164,7 +165,7 @@ class TestBotFlow(unittest.TestCase):
         bot.odds.fill_plan = lambda market, side, stake: (0.40, 10.0, 25.0)
         bot.tick()
         self.assertIsNone(self.engine.position_for(market.slug))
-        self.assertTrue(any("harga rata-rata" in m and "minimum" in m for m in self.tg.messages))
+        self.assertTrue(any("harga rata-rata" in m and "&lt; minimum" in m for m in self.tg.messages))
 
     def test_entry_depth_caps_stake(self):
         market = make_market()
