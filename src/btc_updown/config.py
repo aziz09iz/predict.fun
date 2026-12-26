@@ -85,6 +85,12 @@ class Config:
     use_depth: bool = False  # isi order dengan menyusuri kedalaman order book
     db_path: str = "data/paper.db"
 
+    # Perekam quote (bid/ask asli untuk backtest; lihat quotes.py)
+    quotes_enabled: bool = False
+    quotes_db_path: str = "data/quotes.db"
+    quotes_sample_seconds: float = 15.0  # rekam selama N detik pertama setelah candle 1m tutup
+    quotes_levels: int = 5  # level order book yang disimpan (0 = hanya top of book)
+
     # Strategi (satu akun paper per strategi)
     strategy_specs: tuple[StrategySpec, ...] = DEFAULT_STRATEGIES
 
@@ -150,6 +156,7 @@ def load_config(path: str | Path | None = None, env_path: str | Path | None = No
     runtime = data.get("runtime") or {}
     notif = data.get("notifications") or {}
     live = data.get("live") or {}
+    quotes = data.get("quotes") or {}
 
     specs = [
         parse_strategy_dict(item)
@@ -168,6 +175,10 @@ def load_config(path: str | Path | None = None, env_path: str | Path | None = No
         latency_seconds=_float(paper.get("latency_seconds"), 0.0),
         use_depth=_as_bool(paper.get("use_depth"), False),
         db_path=str(paper.get("db_path") or "data/paper.db"),
+        quotes_enabled=_as_bool(quotes.get("enabled"), False),
+        quotes_db_path=str(quotes.get("db_path") or "data/quotes.db"),
+        quotes_sample_seconds=_float(quotes.get("sample_seconds"), 15.0),
+        quotes_levels=_int(quotes.get("levels"), 5),
         strategy_specs=tuple(specs) or DEFAULT_STRATEGIES,
         entry_cutoff_seconds=_int(trading.get("entry_cutoff_seconds"), 30),
         settle_fallback_seconds=_int(trading.get("settle_fallback_seconds"), 600),

@@ -8,21 +8,28 @@ Data:
 Catatan: harga historis Predict adalah chance per menit (sparse), bukan ask penuh.
 Untuk paper backtest ini dipakai sebagai proksi odds entry.
 
+Mode ``--quotes data/quotes.db`` memakai bid/ask asli yang direkam bot
+(``quotes.py``) + fee Predict, tanpa timeseries. Hanya mode ini yang bisa
+dipakai sebagai bukti: trade backtest timeseries hampir tidak sama dengan
+trade paper (lihat README).
+
 Jalankan::
 
     python -m btc_updown.backtest --hours 12
+    python -m btc_updown.backtest --hours 48 --preset candle --quotes data/quotes.db --buckets
 """
 
 import argparse
 import csv
 import json
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .feeds.http import HttpError, get_json
-from .feeds.predictfun import PredictFunClient, aligned_start
+from .feeds.predictfun import PredictFunClient, aligned_start, walk_levels
 from .indicators import bollinger, ema, roc, rsi
 from .models import DOWN, UP, Candle
 from .patterns import PATTERN_DIRECTIONS, detect_pattern
@@ -428,6 +435,7 @@ class Trade:
     pnl: float
     stake: float
     entry_ts: int
+    fee: float = 0.0
 
 
 @dataclass
@@ -464,6 +472,7 @@ class VariantResult:
             "pf": (gross_win / gross_loss) if gross_loss else float("inf"),
             "skips": self.skips,
             "missing": self.missing,
+            "fees": sum(t.fee for t in self.trades),
         }
 
 
@@ -475,20 +484,39 @@ def simulate(
     cutoff: int = 30,
     start: int | None = None,
     end: int | None = None,
+    quotes: "QuoteBook | None" = None,
+    fee_rate: float = 0.0,
 ) -> VariantResult:
+    """Jalankan satu varian.
+
+    Tanpa ``quotes``: harga dari timeseries (proksi, tanpa fee). Dengan
+    ``quotes``: harga entry dan hasil market dari bid/ask asli yang direkam bot,
+    PnL bersih setelah fee ``shares * fee_rate * min(p, 1 - p)``.
+    """
     result = VariantResult(variant)
     done: set[str] = set()
     for slug, candle, side, _bands in iter_candidates(candles, variant, cutoff, start, end):
         if slug in done:
             continue
-        market = data.get(slug)
-        if market is None or market.resolved is None:
+        if quotes is not None:
+            resolved = quotes.outcome(slug)
+        else:
+            market = data.get(slug)
+            resolved = market.resolved if market else None
+        if resolved is None:
             result.missing += 1
             continue
+
+        def entry_price(candidate: str) -> float | None:
+            if quotes is not None:
+                return quotes.price(slug, candle, candidate, stake)
+            market = data.get(slug)
+            return price_at(market.history.get(candidate, []), candle.ts + 60) if market else None
+
         if variant.mode == "favorite":
             picks = []
             for candidate in (UP, DOWN):
-                price = price_at(market.history.get(candidate, []), candle.ts + 60)
+                price = entry_price(candidate)
                 if price is not None and 0 < price < 1 and price >= variant.min_odds:
                     picks.append((candidate, price))
             if not picks:
@@ -496,7 +524,7 @@ def simulate(
                 continue
             side, odds = max(picks, key=lambda item: item[1])
         else:
-            odds = price_at(market.history.get(side, []), candle.ts + 60)
+            odds = entry_price(side)
         if odds is None or not (0 < odds < 1):
             result.missing += 1
             continue
@@ -506,13 +534,134 @@ def simulate(
         if variant.min_price and odds < variant.min_price:
             result.skips += 1
             continue
-        won = side == market.resolved
+        won = side == resolved
         shares = stake / odds
+        fee = shares * fee_rate * min(odds, 1 - odds)
         result.trades.append(
-            Trade(slug, side, odds, market.resolved, won, shares - stake if won else -stake, stake, candle.ts + 60)
+            Trade(
+                slug, side, odds, resolved, won,
+                (shares - stake if won else -stake) - fee,
+                stake, candle.ts + 60, fee,
+            )
         )
         done.add(slug)
     return result
+
+
+# --------------------------------------------------------------------------
+# Quote asli (data/quotes.db dari perekam bot)
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class QuoteRow:
+    ts: int
+    bid: float | None
+    ask: float | None
+    levels: dict | None
+
+
+class QuoteBook:
+    """Harga entry dari bid/ask asli yang direkam bot (``data/quotes.db``).
+
+    Entry memakai snapshot pertama pada/di setelah ``candle close + delay``
+    (satu tick bot = satu snapshot). Kedalaman disusuri seperti paper bot;
+    kalau level yang terekam tidak cukup untuk ``stake``, trade dianggap
+    tidak terjadi (return None).
+    """
+
+    def __init__(self, rows: dict, outcomes: dict, delay: float = 0.0, depth: bool = True):
+        self.rows = rows  # slug -> candle_ts -> [QuoteRow] urut ts
+        self.outcomes = outcomes  # slug -> "Up" | "Down" | None
+        self.delay = delay
+        self.depth = depth
+
+    @property
+    def size(self) -> int:
+        return sum(len(group) for by in self.rows.values() for group in by.values())
+
+    @property
+    def resolved_count(self) -> int:
+        return sum(1 for value in self.outcomes.values() if value)
+
+    def price(self, slug: str, candle: Candle, side: str, stake: float) -> float | None:
+        rows = self.rows.get(slug, {}).get(candle.ts)
+        if not rows:
+            return None
+        ts0 = candle.ts + 60 + self.delay
+        row = next((r for r in rows if r.ts >= ts0), None)
+        if row is None:
+            return None
+        levels = row.levels or {}
+        if side == UP:
+            ask, book = row.ask, levels.get("asks") or []
+        else:
+            ask = None if row.bid is None else round(1 - row.bid, 6)
+            book = [(round(1 - p, 6), s) for p, s in reversed(levels.get("bids") or [])]
+        if ask is None or not (0 < ask < 1):
+            return None
+        if self.depth and book:
+            plan = walk_levels(book, stake)
+            if plan is None or plan[1] < stake:
+                return None
+            return plan[0]
+        return ask
+
+    def outcome(self, slug: str) -> str | None:
+        return self.outcomes.get(slug)
+
+
+def load_quote_book(path: str, start_ts: int = 0, end_ts: int | None = None, delay: float = 0.0) -> QuoteBook:
+    """Baca rekaman quote untuk rentang waktu ``[start_ts, end_ts)``."""
+    if not Path(path).exists():
+        raise RuntimeError(f"{path} tidak ada - jalankan bot dengan quotes.enabled untuk merekam quote")
+    db = sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)
+    try:
+        hi = end_ts if end_ts is not None else 2**62
+        rows: dict[str, dict[int, list[QuoteRow]]] = {}
+        for slug, candle_ts, ts, bid, ask, levels in db.execute(
+            "SELECT slug, candle_ts, ts, yes_bid, yes_ask, levels FROM quotes WHERE ts >= ? AND ts < ?",
+            (int(start_ts), hi),
+        ):
+            rows.setdefault(slug, {}).setdefault(candle_ts, []).append(
+                QuoteRow(int(ts), bid, ask, json.loads(levels) if levels else None)
+            )
+        for by in rows.values():
+            for group in by.values():
+                group.sort(key=lambda r: r.ts)
+        outcomes = {
+            slug: resolved
+            for slug, resolved in db.execute(
+                "SELECT slug, resolved FROM quote_markets WHERE end_ts > ? AND start_ts < ?",
+                (int(start_ts) - 600, hi),
+            )
+        }
+    finally:
+        db.close()
+    return QuoteBook(rows, outcomes, delay)
+
+
+def bucket_report(results: list[VariantResult], width: float = 0.1) -> None:
+    """Win rate per rentang harga entry (pakai varian tanpa batas odds).
+
+    ``EV`` = rata-rata PnL per trade setelah fee. Market efisien berarti WR di
+    tiap rentang ≈ harga; rentang dengan WR jelas di atas harga = peluang.
+    """
+    print(f"\n== WIN RATE PER RENTANG HARGA ENTRY (lebar {width:g}) ==")
+    for res in results:
+        buckets: dict[int, list[Trade]] = {}
+        for trade in res.trades:
+            buckets.setdefault(min(int(trade.odds / width), int(0.999 / width)), []).append(trade)
+        if not buckets:
+            continue
+        print(f"{res.variant.name}")
+        for key in sorted(buckets):
+            trades = buckets[key]
+            wins = sum(1 for t in trades if t.won)
+            lo, hi = key * width, min((key + 1) * width, 1.0)
+            print(
+                f"   {lo:.1f}-{hi:.1f}  N={len(trades):4d}  WR {100 * wins / len(trades):5.1f}%  "
+                f"harga {sum(t.odds for t in trades) / len(trades):.3f}  "
+                f"EV {sum(t.pnl for t in trades) / len(trades):+.2f}"
+            )
 
 
 # --------------------------------------------------------------------------
@@ -529,6 +678,8 @@ def run_walk_forward(
     baseline: Variant | None = BASELINE_VARIANT,
     min_trades: int = 3,
     progress=print,
+    quotes: "QuoteBook | None" = None,
+    fee_rate: float = 0.0,
 ) -> list[dict]:
     """Pilih varian terbaik di train, ukur di test yang belum dilihat.
 
@@ -544,14 +695,18 @@ def run_walk_forward(
     while t + train + test <= last:
         train_end, test_end = t + train, t + train + test
         ranked = sorted(
-            (simulate(candles, data, v, stake, cutoff, t, train_end) for v in variants),
+            (
+                simulate(candles, data, v, stake, cutoff, t, train_end, quotes, fee_rate)
+                for v in variants
+            ),
             key=lambda r: r.metrics()["pnl"],
             reverse=True,
         )
         best = next((r for r in ranked if r.metrics()["n"] >= min_trades), ranked[0])
-        test_res = simulate(candles, data, best.variant, stake, cutoff, train_end, test_end)
+        test_res = simulate(candles, data, best.variant, stake, cutoff, train_end, test_end, quotes, fee_rate)
         base_res = (
-            simulate(candles, data, baseline, stake, cutoff, train_end, test_end) if baseline else None
+            simulate(candles, data, baseline, stake, cutoff, train_end, test_end, quotes, fee_rate)
+            if baseline else None
         )
         folds.append({"train_best": best, "test": test_res, "baseline": base_res,
                       "start": t, "end": test_end})
@@ -706,16 +861,33 @@ def run_backtest(
     max_markets: int = 0,
     progress=print,
     cache_path: str = "",
+    quotes_path: str = "",
+    fee_rate: float = 0.0,
+    quote_delay: float = 0.0,
 ) -> list[VariantResult]:
+    """Backtest semua varian. ``quotes_path`` -> harga dari bid/ask asli."""
     variants = variants or DEFAULT_VARIANTS
-    candles, data = load_data(hours, variants, sleep_seconds, max_markets, progress, cache_path)
-    return [simulate(candles, data, variant, stake) for variant in variants]
+    quotes = None
+    if quotes_path:
+        end_ts = int(time.time())
+        start_ts = end_ts - int(hours * 3600) - 3600
+        progress(f"Mengambil candle BTC 1m {hours:g} jam...")
+        candles = fetch_btc_candles(start_ts, end_ts)
+        quotes = load_quote_book(quotes_path, start_ts, end_ts, quote_delay)
+        progress(
+            f"Quote asli: {quotes.size} snapshot · {len(quotes.outcomes)} market "
+            f"({quotes.resolved_count} sudah selesai) · delay {quote_delay:g}s · fee {fee_rate:g}"
+        )
+        data = {}
+    else:
+        candles, data = load_data(hours, variants, sleep_seconds, max_markets, progress, cache_path)
+    return [simulate(candles, data, variant, stake, quotes=quotes, fee_rate=fee_rate) for variant in variants]
 
 
-def print_report(results: list[VariantResult]) -> None:
+def print_report(results: list[VariantResult], real_quotes: bool = False) -> None:
     header = (
         f"{'Variant':40s} {'N':>4s} {'W/L':>8s} {'Win%':>6s} {'AvgOdds':>8s} {'Edge':>6s} "
-        f"{'PnL':>9s} {'ROI':>7s} {'MaxDD':>8s} {'PF':>5s} {'Skip':>5s}"
+        f"{'PnL':>9s} {'Fee':>7s} {'ROI':>7s} {'MaxDD':>8s} {'PF':>5s} {'Skip':>5s}"
     )
     print("\n" + header)
     print("-" * len(header))
@@ -725,23 +897,29 @@ def print_report(results: list[VariantResult]) -> None:
         print(
             f"{res.variant.name[:40]:40s} {m['n']:4d} {m['wins']:4d}/{m['losses']:<3d} "
             f"{m['win_rate'] * 100:5.1f}% {m['avg_odds']:8.3f} {m['edge'] * 100:+5.1f}% {m['pnl']:+9.2f} "
-            f"{m['roi'] * 100:+6.1f}% {m['max_dd']:8.2f} {pf:>5s} {m['skips']:5d}"
+            f"{m['fees']:7.2f} {m['roi'] * 100:+6.1f}% {m['max_dd']:8.2f} {pf:>5s} {m['skips']:5d}"
         )
-    print(
-        "\nEdge = win% - avg odds (edge per trade di atas harga kontrak).\n"
-        "Catatan: odds historis = chance Predict per menit (bukan ask penuh); "
-        "stake tetap; settle pakai hasil resmi market."
-    )
+    if real_quotes:
+        print(
+            "\nEdge = win% - avg odds. Harga entry = bid/ask asli yang direkam bot; "
+            "PnL bersih setelah fee; kedalaman book disusuri seperti paper."
+        )
+    else:
+        print(
+            "\nEdge = win% - avg odds (edge per trade di atas harga kontrak).\n"
+            "Catatan: odds historis = chance Predict per menit (bukan ask penuh); "
+            "stake tetap; settle pakai hasil resmi market."
+        )
 
 
 def write_csv(path: str, results: list[VariantResult]) -> None:
     with open(path, "w", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["variant", "slug", "side", "odds", "outcome", "won", "pnl", "stake", "entry_ts"])
+        writer.writerow(["variant", "slug", "side", "odds", "outcome", "won", "pnl", "stake", "entry_ts", "fee"])
         for res in results:
             for t in res.trades:
                 writer.writerow(
-                    [res.variant.name, t.slug, t.side, t.odds, t.outcome, int(t.won), t.pnl, t.stake, t.entry_ts]
+                    [res.variant.name, t.slug, t.side, t.odds, t.outcome, int(t.won), t.pnl, t.stake, t.entry_ts, t.fee]
                 )
 
 
@@ -764,7 +942,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--test-hours", type=float, default=12)
     parser.add_argument("--no-baseline", action="store_true",
                         help="jangan sertakan pembanding always-UP")
+    parser.add_argument("--quotes", default="",
+                        help="path data/quotes.db: harga entry dari bid/ask asli yang direkam bot (tanpa timeseries)")
+    parser.add_argument("--quote-delay", type=float, default=0.0,
+                        help="pakai snapshot pertama setelah candle close + N detik (simulasi lambat merespon)")
+    parser.add_argument("--fee-rate", type=float, default=None,
+                        help="fee taker per share (default: 0.02 dengan --quotes, 0 tanpa --quotes)")
+    parser.add_argument("--buckets", action="store_true",
+                        help="cetak win rate per rentang harga entry (pakai varian tanpa batas odds)")
     args = parser.parse_args(argv)
+    fee_rate = args.fee_rate if args.fee_rate is not None else (0.02 if args.quotes else 0.0)
 
     variants = {
         "default": DEFAULT_VARIANTS,
@@ -780,10 +967,18 @@ def main(argv: list[str] | None = None) -> int:
         variants.append(BASELINE_VARIANT)
 
     if args.walk_forward:
-        candles, data = load_data(args.hours, variants, args.sleep, args.max_markets, cache_path=args.cache)
+        if args.quotes:
+            end_ts = int(time.time())
+            candles = fetch_btc_candles(end_ts - int(args.hours * 3600) - 3600, end_ts)
+            data = {}
+            quotes = load_quote_book(args.quotes, 0, None, args.quote_delay)
+        else:
+            candles, data = load_data(args.hours, variants, args.sleep, args.max_markets, cache_path=args.cache)
+            quotes = None
         folds = run_walk_forward(
             candles, data, variants, args.stake,
             train_hours=args.train_hours, test_hours=args.test_hours,
+            quotes=quotes, fee_rate=fee_rate,
         )
         print_walk_forward(folds)
         return 0
@@ -795,8 +990,13 @@ def main(argv: list[str] | None = None) -> int:
         sleep_seconds=args.sleep,
         max_markets=args.max_markets,
         cache_path=args.cache,
+        quotes_path=args.quotes,
+        fee_rate=fee_rate,
+        quote_delay=args.quote_delay,
     )
-    print_report(results)
+    print_report(results, real_quotes=bool(args.quotes))
+    if args.buckets:
+        bucket_report(results)
     if args.csv:
         write_csv(args.csv, results)
         print(f"Trade disimpan ke {args.csv}")

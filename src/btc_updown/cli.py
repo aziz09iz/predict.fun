@@ -70,6 +70,7 @@ MOCK_SPECS = (
 
 def run_mock(cfg) -> None:
     print("== MOCK: simulasi 2 akun paper (tanpa network) ==")
+    cfg.quotes_enabled = False  # data mock tidak boleh masuk ke quotes.db
     now = int(time.time())
     market = Market(
         slug="btc-updown-5m-mock",
@@ -268,7 +269,8 @@ def main(argv: list[str] | None = None) -> int:
     bot.log(
         f"mulai · paper only · {active}/{len(bot.runtimes)} akun aktif · stake {money(cfg.stake)} · "
         f"strategi: {', '.join(f'{r.spec.name} ({r.spec.max_price:.2f})' + ('' if r.spec.enabled else ' [off]') for r in bot.runtimes)} · "
-        f"websocket={cfg.prefer_websocket} · telegram={'on' if tg.enabled else 'off'}"
+        f"websocket={cfg.prefer_websocket} · telegram={'on' if tg.enabled else 'off'} · "
+        f"quote={'on' if bot.recorder else 'off'}"
     )
     try:
         bot.run(max_ticks=1 if args.once else None)

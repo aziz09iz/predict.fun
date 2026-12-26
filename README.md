@@ -32,7 +32,10 @@ sebelum mengaktifkannya.
   harian, dan command interaktif.
 - **Library-friendly**: komponen `feed`, `odds`, `engine`, `notifier` bisa
   di-inject untuk integrasi atau backtest.
-- **Backtest** historis dengan banyak varian dan walk-forward.
+- **Backtest** historis dengan banyak varian dan walk-forward; mode `--quotes`
+  memakai bid/ask asli yang direkam bot.
+- **Perekam quote**: menyimpan bid/ask asli order book (`data/quotes.db`) pada
+  detik-detik pertama setelah tiap candle 1m tutup, plus hasil resmi market.
 
 ## Strategi yang tersedia
 
@@ -183,7 +186,8 @@ trade, lalu rugi -$209 pada 160 trade berikutnya - contoh sampel kecil menyesatk
    yang dihargai ≤0,60 hasilnya mendekati lempar koin dikurangi fee.
 
 Kesimpulan: PF 1,5-2,0 pada tabel riset di bawah adalah overestimate; angka
-paper di atas yang valid. Backtest berikutnya harus divalidasi dengan ask asli.
+paper di atas yang valid. Backtest berikutnya memakai rekaman bid/ask asli
+bot: `--quotes data/quotes.db` (lihat bagian Backtest).
 
 #### Riset pola candle (backtest 336 jam - tidak tervalidasi)
 
@@ -254,7 +258,7 @@ btc-updown-paper/
 ├── config.yaml                 # semua setting bot (bisa diubah via /set)
 ├── .env.example                # rahasia: Telegram, API key Predict, wallet live
 ├── README.md
-├── data/                       # runtime: paper.db + bot.log (gitignored)
+├── data/                       # runtime: paper.db, quotes.db, bot.log (gitignored)
 ├── deploy/                     # systemd unit + logrotate
 ├── src/
 │   └── btc_updown/
@@ -266,12 +270,13 @@ btc-updown-paper/
 │       ├── models.py           # Candle, Market
 │       ├── indicators.py       # SMA, Bollinger, RSI, EMA, ROC
 │       ├── patterns.py         # 20 detektor pola candle (OHLC 1m)
+│       ├── quotes.py           # perekam bid/ask asli order book (data backtest)
 │       ├── strategy.py         # semua aturan entry
 │       ├── engine.py           # ledger SQLite (multi-akun)
 │       ├── live.py             # eksekusi live via SDK Predict + guardrail
 │       ├── feeds/              # http, price (WS/REST), predictfun (WS/REST)
 │       └── notify/             # telegram (alert + command)
-└── tests/                      # 220 unit test (unittest), tanpa network
+└── tests/                      # 239 unit test (unittest), tanpa network
 ```
 
 ## Instalasi
@@ -310,6 +315,32 @@ Test:
 
 ## Backtest
 
+### Dengan bid/ask asli (dipakai sebagai bukti)
+
+Selama berjalan, bot merekam order book asli ke `data/quotes.db`
+(`quotes.enabled`). Backtest memakai rekaman itu sebagai harga entry dan hasil
+market, dengan fee Predict dan kedalaman book seperti paper bot:
+
+```bash
+# win rate + EV per rentang harga entry: cari rentang yang benar-benar +EV
+.venv/bin/python -m btc_updown.backtest --hours 48 --preset candle --quotes data/quotes.db --buckets
+# walk-forward dengan harga asli
+.venv/bin/python -m btc_updown.backtest --hours 96 --preset candle --quotes data/quotes.db --walk-forward --train-hours 24 --test-hours 24
+```
+
+- `--quotes PATH`: harga entry dan hasil market dari `quotes.db` (tanpa timeseries).
+- `--quote-delay N`: pakai snapshot pertama setelah `candle close + N` detik.
+- `--fee-rate X`: fee taker per share (default `0.02` dengan `--quotes`).
+- `--buckets`: win rate dan EV per rentang harga entry (pakai varian tanpa batas odds).
+- Kolom **Fee** = total fee; **PnL** bersih setelah fee.
+
+Rekaman tidak terikat strategi: sinyal apa pun (pola candle, RSI, BB) bisa
+diuji dengan harga asli. Kalau level yang terekam tidak cukup untuk stake,
+trade dianggap tidak terjadi. Rekaman baru terkumpul sejak perekam diaktifkan
+(26-12-2026), jadi `--hours` dibatasi data yang sudah ada.
+
+### Dengan timeseries (proksi, bukan bukti)
+
 ```bash
 .venv/bin/python -m btc_updown.backtest --hours 24 --preset all --cache data/market_cache.json
 .venv/bin/python -m btc_updown.backtest --hours 72 --preset all --walk-forward --train-hours 12 --test-hours 12
@@ -324,8 +355,8 @@ Catatan: odds historis adalah metrik `chance` timeseries (bukan ask order
 book, tanpa fee), jadi hasil backtest cenderung optimistis dibanding bot live
 yang memakai ask asli. Pada periode 22-26 Des 2026 trade backtest dan trade
 paper hampir tidak tumpang tindih (lihat "Mengapa hasil paper jauh di bawah
-backtest"). Gunakan backtest ini untuk menyaring sinyal, lalu wajib validasi
-ulang di paper dengan ask asli sebelum menaikkan stake.
+backtest"). Gunakan backtest ini hanya untuk menyaring sinyal; bukti akhir
+adalah `--quotes` atau paper dengan ask asli.
 
 ## Konfigurasi
 
@@ -346,6 +377,10 @@ Dua file, dipisah jelas:
 | `paper.latency_seconds` | `0.5` | Jeda sebelum order (simulasi latensi reaksi); ask dibaca ulang setelahnya |
 | `paper.use_depth` | `true` | Isi order dengan menyusuri kedalaman order book penuh (harga rata-rata & stake bisa terpotong) |
 | `paper.db_path` | `data/paper.db` | Ledger SQLite |
+| `quotes.enabled` | `false` | Rekam bid/ask asli order book ke `quotes.db` untuk backtest `--quotes` |
+| `quotes.db_path` | `data/quotes.db` | SQLite rekaman quote (hanya data riset, aman dihapus) |
+| `quotes.sample_seconds` | `15` | Rekam selama N detik pertama setelah tiap candle 1m tutup |
+| `quotes.levels` | `5` | Level order book yang disimpan (0 = hanya top of book) |
 | `strategies` | 2 strategi | Daftar strategi (satu akun per item) |
 | `strategies[].min_price` | `0` | Odds minimum untuk entry (dicek ulang setelah latensi & depth) |
 | `strategies[].pattern` | `""` | Nama pola untuk `mode: candle-pattern` (lihat tabel pola candle) |
@@ -373,7 +408,7 @@ Dua file, dipisah jelas:
 | Command | Fungsi |
 |---|---|
 | `/help` | Daftar semua command (dikelompokkan) |
-| `/status` | Status bot, market, uptime, semua akun |
+| `/status` | Status bot, market, uptime, semua akun, perekam quote |
 | `/market` | Detail market sekarang: harga BTC, Bollinger, odds Up/Down |
 | `/balance` | Saldo, ROI, PF, win-rate, streak per akun |
 | `/pnl` | Profit/loss, drawdown, trade terbaik/terburuk per akun |
@@ -400,6 +435,10 @@ Semua akun, saldo, posisi, dan riwayat tersimpan di `data/paper.db` (SQLite).
 Restart/stop tidak me-reset apa pun: akun yang sudah ada dilanjutkan, posisi
 OPEN tetap OPEN dan disettle saat market selesai. Log bot ada di `data/bot.log`.
 Untuk mulai dari nol, hentikan bot lalu hapus `data/paper.db`.
+
+`data/quotes.db` berisi rekaman bid/ask asli untuk backtest `--quotes`. File ini
+hanya data riset: menghapusnya tidak mengganggu akun, tapi backtest kehilangan
+data periode sebelumnya.
 
 ## Deploy sebagai service
 

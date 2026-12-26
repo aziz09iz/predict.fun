@@ -23,6 +23,7 @@ from .feeds.price import PriceFeed
 from .indicators import bollinger
 from .models import DOWN, UP, Candle, Market
 from .notify.telegram import Telegram, esc
+from .quotes import QuoteRecorder
 from .strategy import (
     ALWAYS_MODES,
     CANDLE_MODE,
@@ -143,6 +144,7 @@ class Bot:
         clock=time.time,
         verbose: bool = False,
         settings_path: str = "config.yaml",
+        recorder: QuoteRecorder | None = None,
     ):
         self.cfg = cfg
         self.settings_path = settings_path
@@ -160,6 +162,14 @@ class Bot:
         self.odds = odds or PredictOdds(client, prefer_ws=cfg.prefer_websocket)
         self.clock = clock
         self.verbose = verbose
+        # Perekam bid/ask asli (data riset untuk backtest); off secara default.
+        self.recorder = recorder
+        if self.recorder is None and cfg.quotes_enabled:
+            self.recorder = QuoteRecorder(
+                cfg.quotes_db_path, self.odds, self.market_fn, self.feed.closed_candles,
+                candle_limit=cfg.candle_limit, sample_seconds=cfg.quotes_sample_seconds,
+                levels=cfg.quotes_levels, clock=clock, log=self.log,
+            )
 
         self.running = True
         self.paused = False
@@ -530,6 +540,7 @@ class Bot:
         self.maybe_daily_summary()
 
         market = self.current_market()
+        self._quote_tick(market)
         if market is None:
             self.log("market tidak ditemukan")
             return
@@ -578,6 +589,23 @@ class Bot:
                     (runtime.spec.name, decision.reason, decision.ask)
                 )
         self._flush_skips(skips)
+
+    def _quote_tick(self, market: Market | None) -> None:
+        """Perekam quote (best effort): tidak boleh mengganggu tick strategi."""
+        recorder = self.recorder
+        if recorder is None:
+            return
+        try:
+            recorder.finalize()
+            if (
+                market is not None
+                and market.active
+                and not market.closed
+                and self.clock() < market.end_ts
+            ):
+                recorder.sample(market)
+        except Exception as exc:  # noqa: BLE001 - perekam tidak boleh menghentikan bot
+            recorder.warn("tick", exc)
 
     def _flush_skips(self, skips: dict[tuple[str, str], list[tuple[str, str, float | None]]]) -> None:
         """Kirim alert skip: satu pesan per market+sisi (mode digest) atau per akun."""
@@ -692,6 +720,13 @@ class Bot:
             f"🕸 Data: harga 🟢 · odds {ws_odds}",
             f"⏱ Uptime {self.uptime_text()} · poll {self.cfg.poll_seconds:g}s",
         ]
+        if self.recorder is not None:
+            st = self.recorder.status()
+            age = f"{int(st['last_age'])}s" if st["last_age"] is not None else "-"
+            lines.append(
+                f"🗃 Quote: {st['rows']} baris · terakhir {age} lalu · "
+                f"{st['resolved']}/{st['markets']} market selesai"
+            )
         if market:
             left = max(0, int(market.end_ts - self.clock()))
             lines.append(f"🏦 <code>{esc(market.slug)}</code> · ⏳ {left}s")
@@ -1264,3 +1299,5 @@ class Bot:
                 self.feed.stop()
         except Exception:  # noqa: BLE001
             pass
+        if self.recorder is not None:
+            self.recorder.close()

@@ -136,6 +136,27 @@ def apply_top_of_book(books: dict[str, dict], msg: dict) -> bool:
     return False
 
 
+def walk_levels(levels, stake: float) -> tuple[float, float, float] | None:
+    """(harga rata-rata, nilai terisi, shares) dari menyusuri ``levels`` berurut.
+
+    ``levels`` = daftar (harga, size) dari termurah. Return None kalau tidak ada yang terisi.
+    """
+    remaining, spent, shares = stake, 0.0, 0.0
+    for price, size in levels:
+        cost = price * size
+        take = min(cost, remaining)
+        if take <= 0:
+            break
+        spent += take
+        shares += take / price
+        remaining -= take
+        if remaining <= 1e-9:
+            break
+    if shares <= 0 or spent <= 0:
+        return None
+    return spent / shares, spent, shares
+
+
 # -- REST client -----------------------------------------------------------
 class PredictFunClient:
     def __init__(self, api_key: str | None = None, base_url: str = API_URL, timeout: float = 20):
@@ -376,7 +397,7 @@ class PredictOdds:
             top = self.stream.top(market.venue_id)
             # Abaikan top-of-book WS yang basi: lebih baik quote REST terbaru.
             if top and time.time() - float(top.get("ts") or 0) <= self.stale_seconds:
-                return top
+                return {**top, "src": "ws"}
         if not market.venue_id:
             return {}
         try:
@@ -385,7 +406,7 @@ class PredictOdds:
             return {}
         ask = (quote.get("bestAsk") or {}).get("price")
         bid = (quote.get("bestBid") or {}).get("price")
-        top = {}
+        top = {"src": "rest"}
         if ask is not None:
             top["ask"] = float(ask)
         if bid is not None:
@@ -458,20 +479,37 @@ class PredictOdds:
             levels = self._levels(
                 [(round(1 - float(p), 6), s) for p, s in self._levels(book.get("bids"))]
             )
-        remaining, spent, shares = stake, 0.0, 0.0
-        for price, size in levels:
-            cost = price * size
-            take = min(cost, remaining)
-            if take <= 0:
-                break
-            spent += take
-            shares += take / price
-            remaining -= take
-            if remaining <= 1e-9:
-                break
-        if shares <= 0 or spent <= 0:
-            return None
-        return spent / shares, spent, shares
+        return walk_levels(levels, stake)
+
+    def book_snapshot(self, market: Market, levels: int = 5) -> dict:
+        """Snapshot untuk perekam quote: top-of-book (sumber sama dengan entry)
+        plus ``levels`` level order book REST teratas.
+
+        Semua harga adalah harga token Yes (UP). Order book diambil langsung
+        (bukan dari cache ``order_book``) supaya tidak mengganggu cache entry.
+        """
+        top = self._top(market)
+        snap: dict = {
+            "bid": top.get("bid"),
+            "ask": top.get("ask"),
+            "src": top.get("src", "none"),
+            "bids": [],
+            "asks": [],
+            "bid_size": None,
+            "ask_size": None,
+        }
+        if levels > 0 and market.venue_id:
+            try:
+                book = self.client.orderbook(market.venue_id)
+            except (HttpError, OSError, RuntimeError):
+                book = {}
+            snap["asks"] = self._levels(book.get("asks"))[:levels]
+            snap["bids"] = self._levels(book.get("bids"))[-levels:]
+            if snap["asks"]:
+                snap["ask_size"] = snap["asks"][0][1]
+            if snap["bids"]:
+                snap["bid_size"] = snap["bids"][-1][1]
+        return snap
 
     def stop(self) -> None:
         if self.stream is not None:
