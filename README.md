@@ -146,8 +146,25 @@ hasil "kalau batas 0.60 dicabut" bisa diukur pada 3.891 observasi pertama per
 Pasar secara keseluruhan terkalibrasi (WR ≈ ask di semua kelompok harga, EV ≈ 0
 setelah fee). Yang menyimpang hanyalah pola candle saat pasar setuju sedang:
 positif di kelima pola dan di kedua belahan waktu, tapi **masih bukti di dalam
-sampel** (2.8 sigma). Kelima akun `60-75c` mengujinya ke depan dengan nama
+sampel** (2.8 sigma).
+
+**Peringatan dari uji 6 bulan candle** (`research/pattern_edge.py`): di band
+0.60-0.75 titik *tanpa* pola pun menang +2.1 poin di atas model random walk
+(modelnya kurang yakin, dan pasar sudah memperhitungkannya). Tambahan dari pola
+hanya ±0.8 poin (SE 0.5) selama 6 bulan, dan nol pada minggu yang sama dengan
+data log. Jadi angka +$0.86 kemungkinan fluktuasi sampel 4 hari; harapan akun
+uji sekitar impas. Kelima akun `60-75c` tetap mengujinya ke depan dengan nama
 sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 2 SE.
+
+#### Kecepatan: order book tertinggal ±100 ms dari harga spot
+
+Probe WebSocket dua sisi (`research/probe_lag.py`, `analyze_lag.py`): mid Predict
+mencerminkan harga Binance (bookTicker) sekitar 100 ms sebelumnya (regresi
+penyimpangan model terhadap return 0,25-0,5 detik; median lag pengejaran
+lompatan ±100 ms, hanya ~6% lompatan butuh > 1 s). Bot Python di server ini
+butuh ≥ 100-150 ms untuk menerima harga dan mengirim order, jadi jendela itu
+tidak bisa diambil. Maker tidak bayar fee (dokumentasi Predict), taker bayar
+2% × min(p, 1-p) per share.
 
 #### Evaluasi paper 93 jam (22-12-2026 21:26 → 26-12-2026 18:27 WIB)
 

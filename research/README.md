@@ -102,11 +102,10 @@ daripada kenyataannya.
   `analyze_probe.py` menganalisisnya. Pengamatan awal (menitan, 1-2 market per
   seri) belum menunjukkan itu: selisih median (model - mid) ETH 5m 0,016 dan
   BTC 15m 0,009, sebanding dengan BTC 5m (0,026).
-  Catatan: BNB 5m sempat terlihat sangat tidak efisien (0,076), tapi itu
-  artefak - harga BNB bergerak dalam tick 0,1 (+-2 bps, seukuran volatilitas
-  per menitnya) sehingga harga last-trade melompat-lompat. Settlement memakai
-  mid bid/ask Binance (Chainlink data stream), jadi probe sekarang memakai mid
-  top of book Binance.
+  Catatan: BNB 5m terlihat sangat tidak efisien (|p-mid| median 0,067), tapi
+  itu artefak grid - top of book BNB (±466) bergerak dalam langkah 0,10 = 2 bps
+  ≈ 0,7σ per menit, sehingga nilai wajar dari mid melompat-lompat. Probe memakai
+  mid top of book Binance (sama dengan settlement), bukan harga last-trade.
 
 ### 5. Sinyal yang dilewati: pola candle saat pasar setuju (`skip_odds.py`)
 
@@ -137,6 +136,40 @@ versi pertama skrip ini tidak menyamakan keduanya sehingga semua sinyal UP
 terbaca terbalik dan tabelnya menunjukkan "mispricing" palsu. Selalu cek contoh
 mentah sebelum percaya tabel.
 
+### 6. Uji independent: apakah pola mengalahkan random walk? (`pattern_edge.py`)
+
+Pola dideteksi di setiap candle ke-1/ke-2 window selama 6 bulan (118.826 sinyal),
+hasil window dibandingkan model nilai wajar di close candle. Ini tanpa harga
+pasar, jadi bebas dari masalah log.
+
+| Band p | Pola (5 pola bot) | Tanpa syarat pola | Tambahan pola |
+|---|---:|---:|---:|
+| 0,60-0,75 | +2,9 poin (N=14.224) | +2,1 (N=30.829) | +0,8 (SE 0,5) |
+| candle ke-1 saja | +1,5 | +1,8 | -0,3 |
+| candle ke-2 saja | +4,9 | +2,4 | +2,5 (SE 0,75) |
+| minggu 20-26 Des | +2,5 (N=395) | +3,3 (N=1.258) | -0,8 |
+
+Model random walk (EWMA 10 menit) kurang yakin di band 0,45-0,85 (garis dasar
++0,4 s.d. +2,1 poin) dan pas di ekstrem. Tapi pasar sudah terkalibrasi
+(bandingkan: strategi non-pola di band 0,60-0,75 EV nol/negatif), jadi garis
+dasar itu tidak bisa diambil dari pasar. **Kesimpulan: pola candle hampir tidak
+membawa informasi di luar random walk** (hanya +2,5 poin pada candle ke-2).
+Angka +$0,86 dari log 4 hari kemungkinan fluktuasi sampel.
+
+### 7. Kecepatan: order book tertinggal ±100 ms dari harga spot (`probe_lag.py`)
+
+WebSocket dua sisi (bookTicker Binance + `predictTopOfBook` Predict) dengan
+waktu terima lokal. Regresi penyimpangan (model - mid pasar) terhadap return
+harga 0,25 / 0,5 detik memberi lag tersirat 95 / 97 ms (R² 0,11 pada 0,25 s);
+median waktu book mengejar lompatan nilai wajar ±100 ms, hanya ~6% lompatan
+butuh > 1 s. Bot Python di server ini butuh ≥ 100-150 ms untuk satu putaran
+(terima harga → kirim order), jadi jendela itu tidak bisa diambil.
+Catatan: "open" settlement = mid Binance di detik awal window (sama dengan open
+candle Binance dalam 0,1 USDT); pakai itu, bukan first trade yang terlambat.
+
+Maker tidak bayar fee, taker bayar 2% × min(p, 1-p) per share
+(dokumentasi Predict). Di pasar terkalibrasi taker mulai dari -1,7% sampai -2%.
+
 ## Skrip
 
 | Skrip | Fungsi |
@@ -150,3 +183,8 @@ mentah sebelum percaya tabel.
 | `probe_series.py` | Observasi seri Up/Down lain (BTC/ETH/BNB 5m, BTC 15m) |
 | `analyze_probe.py` | Analisis hasil probe per seri |
 | `skip_odds.py` | Sinyal dilewati + trade ledger: WR dan EV per kelompok ask asli |
+| `pattern_edge.py` | Pola vs random walk pada 6 bulan candle (tanpa harga pasar) |
+| `probe_lag.py` | WebSocket dua sisi: lag book Predict terhadap harga Binance |
+| `analyze_lag.py` | Analisis lag pengejaran dan sisa edge setelah lompatan |
+| `fetch_1s.py` | Unduh candle Binance BTCUSDT 1 detik (stdlib) |
+| `jump_reversal.py` | Apakah lompatan harga jangka pendek berbalik? |

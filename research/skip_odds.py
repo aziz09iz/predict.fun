@@ -258,3 +258,48 @@ for lo, hi in ((-9, -0.10), (-0.10, -0.04), (-0.04, 0.0), (0.0, 0.04), (0.04, 0.
         e = np.mean([ev(r["won"], r["odds"]) for r in sub])
         print(f"   model-ask {lo:+5.2f}..{hi:+5.2f}: N={len(sub):4d} WR {100 * w:5.1f}% ask {np.mean([r['odds'] for r in sub]):.3f} "
               f"model {np.mean([r['p_close'] for r in sub]):.3f} EV {e:+5.2f}")
+
+# ---- pasangan cermin: pasar TIDAK setuju -> beli sisi lawan --------------------
+# Harga sisi lawan dianggap 1 - (ask sinyal - spread): satu token, jadi ask Down
+# = 1 - bid Up. Spread 1 sen adalah yang paling sering teramati; 2 sen dihitung
+# sebagai versi konservatif. "won" sini = sisi lawan menang.
+print("\n== Pasangan cermin: pola dengan ask sisi sinyal < 0,45, beli sisi LAWAN ==")
+for spread in (0.01, 0.02):
+    fade = []
+    for r in obs:
+        if r["fam"] != "pola" or not (0.20 <= r["odds"] < 0.45):
+            continue
+        c = dict(r)
+        c["odds"] = 1 - (r["odds"] - spread)
+        c["won"] = not r["won"]
+        fade.append(c)
+    print(f"-- spread {spread:.2f} --")
+    excess(fade, "semua (sinyal 0,20-0,45)")
+    starts_f = sorted({r["start"] for r in fade})
+    half_f = starts_f[len(starts_f) // 2]
+    excess([r for r in fade if r["start"] < half_f], "belahan waktu awal")
+    excess([r for r in fade if r["start"] >= half_f], "belahan waktu akhir")
+    for lo, hi in ((0.20, 0.35), (0.35, 0.40), (0.40, 0.45)):
+        sub = []
+        for r in obs:
+            if r["fam"] == "pola" and lo <= r["odds"] < hi:
+                c = dict(r)
+                c["odds"] = 1 - (r["odds"] - spread)
+                c["won"] = not r["won"]
+                sub.append(c)
+        excess(sub, f"sinyal {lo:.2f}-{hi:.2f}")
+    if spread == 0.01:
+        for name in sorted({r["name"] for r in fade}):
+            excess([r for r in fade if r["name"] == name], name.replace("Pola ", "")[:22])
+        for side in ("UP", "DOWN"):
+            excess([r for r in fade if r["side"] == side], f"sinyal {side} (lawan yang dibeli)")
+print("\n== pembanding: strategi lain, sinyal 0,20-0,45, beli sisi lawan (spread 0,01) ==")
+for fam in ("rsi", "lain"):
+    sub = []
+    for r in obs:
+        if r["fam"] == fam and 0.20 <= r["odds"] < 0.45:
+            c = dict(r)
+            c["odds"] = 1 - (r["odds"] - 0.01)
+            c["won"] = not r["won"]
+            sub.append(c)
+    excess(sub, fam)
