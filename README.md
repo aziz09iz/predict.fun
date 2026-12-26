@@ -32,6 +32,8 @@ sebelum mengaktifkannya.
   harian, dan command interaktif.
 - **Library-friendly**: komponen `feed`, `odds`, `engine`, `notifier` bisa
   di-inject untuk integrasi atau backtest.
+- **Riset dengan harga asli** (`research/`): model nilai wajar diuji terhadap
+  fill paper nyata dan rekaman quote, bukan proksi timeseries.
 - **Backtest** historis dengan banyak varian dan walk-forward; mode `--quotes`
   memakai bid/ask asli yang direkam bot.
 - **Perekam quote**: menyimpan bid/ask asli order book (`data/quotes.db`) tiap
@@ -190,6 +192,30 @@ Kesimpulan: PF 1,5-2,0 pada tabel riset di bawah adalah overestimate; angka
 paper di atas yang valid. Backtest berikutnya memakai rekaman bid/ask asli
 bot: `--quotes data/quotes.db` (lihat bagian Backtest).
 
+#### Riset model nilai wajar (26-12-2026)
+
+Pendekatan berbeda dari pola candle: perkirakan probabilitas UP dari keadaan
+market (jarak harga ke open, sisa waktu, volatilitas), lalu masuk hanya kalau
+model tidak setuju dengan harga ask melebihi fee. Rinciannya di
+`research/README.md`.
+
+- **Model terbaik adalah random walk.** Di 206.000 titik keputusan (candle 1m,
+  29 Jun-26 Des), pada 20% data terakhir yang tidak dipakai melatih model:
+  Φ(d / σ√menit) log loss 0,4704; logistik + momentum + volatilitas 0,4714;
+  gradient boosting 0,4833. Momentum dan pola candle tidak menambah informasi.
+- **Harga ask sudah memuat informasi itu.** Pada 1.312 fill paper nyata, model
+  tidak menambah informasi di luar ask (LR stat 0,5; berguna kalau > 6,6).
+- **Harga basi menyesatkan.** Model yang memakai close candle sinyal (2-10
+  detik sebelum entry) terlihat yakin tapi salah: pada 151 trade dengan
+  p ≥ 0,70 (rata-rata 0,79), win rate nyata hanya 51,7%, karena harga
+  berbalik ±6 bps melawan arah trade setelah candle tutup. Ini juga sebabnya backtest berbasis candle terlihat terlalu bagus.
+
+Kesimpulan: untuk BTC 5m pada kecepatan bot sekarang belum ada strategi model
+yang terbukti +EV, jadi tidak ada yang dideploy. Perekam quote terus
+mengumpulkan data tiap tick untuk menguji mispricing (+-500 market / 2 hari),
+dan seri lain di Predict (ETH 5m, BNB 5m, BTC 15m) diamati dengan
+`research/probe_series.py` karena market yang lebih tipis mungkin kurang efisien.
+
 #### Riset pola candle (backtest 336 jam - tidak tervalidasi)
 
 Data: candle Binance 1m + odds Predict timeseries (`--preset candle`), 4040 market
@@ -261,6 +287,7 @@ btc-updown-paper/
 ├── README.md
 ├── data/                       # runtime: paper.db, quotes.db, bot.log (gitignored)
 ├── deploy/                     # systemd unit + logrotate
+├── research/                   # skrip riset model nilai wajar (numpy/sklearn, venv terpisah)
 ├── src/
 │   └── btc_updown/
 │       ├── __main__.py         # python -m btc_updown

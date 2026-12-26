@@ -1,0 +1,112 @@
+# Riset: model nilai wajar market Up/Down
+
+Tujuan: mencari strategi yang benar-benar +EV setelah fee, diuji dengan harga
+asli (fill paper nyata + rekaman quote), bukan proksi timeseries.
+
+Skrip di folder ini tidak dipakai bot dan butuh numpy/scipy/scikit-learn, jadi
+jalankan di venv terpisah dari akar repo:
+
+```bash
+python3 -m venv .venv-research
+.venv-research/bin/pip install numpy scipy scikit-learn
+
+python3 -I research/fetch_candles.py                      # candle Binance 1m, 180 hari
+.venv-research/bin/python -I research/fv_select.py        # estimator volatilitas + kalibrasi
+.venv-research/bin/python -I research/fv_model.py         # random walk vs logistik vs boosting
+.venv-research/bin/python -I research/fv_checks.py        # label resmi, harga live, filter edge
+.venv-research/bin/python -I research/fv_quotes.py        # model vs ask nyata (ledger + quotes.db)
+
+python3 -I research/probe_series.py 360                   # observasi seri lain, 6 jam (terpisah dari bot)
+.venv-research/bin/python -I research/analyze_probe.py    # analisis hasilnya
+```
+
+Masukan (semua gitignored): `data/research/btc_1m.csv`, `data/paper.db`,
+`data/quotes.db`.
+
+## Pertanyaan riset
+
+Sinyal arah (pola candle, RSI) memang benar arah 62-77%, tapi sebagai trade
+hasilnya mendekati lempar koin: entry hanya terjadi saat odds 0,45-0,60, yaitu
+saat pasar tidak setuju dengan sinyal. Karena itu pendekatannya diganti:
+perkirakan probabilitas UP dari keadaan market, lalu masuk hanya kalau model
+tidak setuju dengan harga ask melebihi fee.
+
+Model nilai wajar: `p = Phi(d / (sigma * sqrt(sisa menit)))` dengan
+`d = ln(harga / open market)` dan `sigma` = EWMA return 1 menit (paruh umur
+10 menit). Label: close candle terakhir market > open candle pertama.
+
+## Hasil (26-12-2026)
+
+### 1. Random walk adalah model terbaik (`fv_select.py`, `fv_model.py`)
+
+206.224 titik keputusan, candle 29 Jun-26 Des 2026. Angka dari 20% data
+terakhir (20 Nov-26 Des) yang tidak dipakai saat melatih model:
+
+| Model | Log loss | Brier | Akurasi arah |
+|---|---:|---:|---:|
+| Phi(d / sigma akar menit), sigma EWMA paruh umur 10 menit | **0,4704** | 0,1570 | 76,3% |
+| sama, skala dipelajari dari data train | 0,4719 | 0,1574 | 76,3% |
+| regresi logistik pada z saja | 0,4713 | 0,1571 | 76,3% |
+| logistik: z + momentum 1/5/15/60 menit + volatilitas + jam | 0,4714 | 0,1571 | 76,4% |
+| gradient boosting pada fitur mentah | 0,4833 | 0,1604 | 75,8% |
+
+- Momentum, posisi close dalam candle, dan regime volatilitas tidak menambah
+  informasi di luar jarak harga ke open.
+- Volatilitas: EWMA paruh umur 10 menit terbaik di validasi (0,4764; std 30
+  menit 0,4790; Parkinson 30 menit 0,4899). Faktor skala yang dipelajari di
+  data lama tidak berlaku di data baru, jadi dipakai tanpa skala.
+- Kalibrasi di data test: kemiringan 1,11 (hasil nyata sedikit lebih ekstrem
+  daripada model), bias arah +0,8 poin. Akurasi "arah sekarang bertahan sampai
+  selesai": 66,0% / 72,4% / 80,0% / 86,9% untuk sisa 4/3/2/1 menit (teori
+  random walk 64,8% / 71,8% / 78,2% / 85,2%).
+
+### 2. Harga ask sudah memuat informasi model (`fv_checks.py`, `fv_quotes.py`)
+
+1.312 trade paper dengan fill ask nyata (20-26 Des 2026):
+
+- Dengan harga live saat entry: korelasi model-ask 0,75, rata-rata
+  (model - ask) -0,003 (sd 0,035).
+- Regresi hasil terhadap logit(model) + logit(ask): koefisien model +0,32,
+  tidak signifikan (LR stat 0,5; berguna kalau > 6,6). Log loss: ask saja
+  0,6872, model + ask 0,6870.
+- Hasil resmi market sama dengan hasil candle Binance pada 99,47% trade.
+
+Jadi pada BTC 5m dengan kecepatan bot sekarang (tick 5 detik, sinyal dari
+candle yang sudah tutup) tidak ada edge dari model nilai wajar: kalau model dan
+pasar tidak setuju, harga ask yang lebih dekat kebenaran.
+
+### 3. Jebakan: harga basi
+
+Model yang memakai close candle sinyal (2-10 detik sebelum entry) terlihat
+yakin tapi salah. Pada 151 trade dengan p >= 0,70 (rata-rata model 0,79), win
+rate nyata hanya 51,7% sedangkan ask-nya 0,553. Sebabnya harga berbalik
+rata-rata -6,3 bps melawan arah trade dalam beberapa detik setelah candle
+tutup. Inilah mekanisme yang membuat
+backtest berbasis candle (termasuk riset pola candle) jauh lebih terlihat baik
+daripada kenyataannya.
+
+### 4. Yang masih terbuka
+
+- **Mispricing tick-level di BTC 5m**: apakah quote pasar tertinggal dari harga
+  spot pada tingkat yang bisa dikalahkan. Perekam quote menyimpan top of book +
+  harga BTC tiap tick ke `data/quotes.db`; setelah +-500 market (+-2 hari)
+  bagian 2 `fv_quotes.py` memberi EV nyata dari trade yang dipicu
+  (model - harga) > ambang.
+- **Seri lain di Predict** (ETH 5m, BNB 5m, BTC 15m): market yang lebih tipis
+  mungkin kurang efisien. `probe_series.py` mengamatinya; analisisnya
+  `analyze_probe.py`. Pengamatan 6 menit pertama hanya 1-2 market per seri,
+  terlalu sedikit untuk EV; korelasi (model - mid) dengan pergerakan harga
+  (tanda quote tertinggal): BNB +0,32, ETH +0,29, BTC 5m -0,05.
+
+## Skrip
+
+| Skrip | Fungsi |
+|---|---|
+| `fetch_candles.py` | Unduh candle Binance BTCUSDT 1m (stdlib) |
+| `fvdata.py` | Titik keputusan + helper; dipakai skrip `fv_*` |
+| `fv_select.py` | Pilih estimator volatilitas, cek kalibrasi di data test |
+| `fv_model.py` | Bandingkan random walk, logistik, gradient boosting |
+| `fv_checks.py` | Label resmi vs candle, model dengan harga live saat entry, filter edge |
+| `fv_quotes.py` | Model vs ask nyata: ledger paper + rekaman quote |
+| `probe_series.py` | Observasi seri Up/Down lain (BTC/ETH/BNB 5m, BTC 15m) |
+| `analyze_probe.py` | Analisis hasil probe per seri |
