@@ -305,7 +305,7 @@ btc-updown-paper/
 │       ├── live.py             # eksekusi live via SDK Predict + guardrail
 │       ├── feeds/              # http, price (WS/REST), predictfun (WS/REST)
 │       └── notify/             # telegram (alert + command)
-└── tests/                      # 239 unit test (unittest), tanpa network
+└── tests/                      # 241 unit test (unittest), tanpa network
 ```
 
 ## Instalasi
