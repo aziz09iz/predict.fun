@@ -15,6 +15,7 @@ python3 -I research/fetch_candles.py                      # candle Binance 1m, 1
 .venv-research/bin/python -I research/fv_model.py         # random walk vs logistik vs boosting
 .venv-research/bin/python -I research/fv_checks.py        # label resmi, harga live, filter edge
 .venv-research/bin/python -I research/fv_quotes.py        # model vs ask nyata (ledger + quotes.db)
+.venv-research/bin/python -I research/skip_odds.py         # sinyal dilewati: WR menurut ask asli
 
 python3 -I research/probe_series.py 360                   # observasi seri lain, 6 jam (terpisah dari bot)
 .venv-research/bin/python -I research/analyze_probe.py    # analisis hasilnya
@@ -107,6 +108,35 @@ daripada kenyataannya.
   mid bid/ask Binance (Chainlink data stream), jadi probe sekarang memakai mid
   top of book Binance.
 
+### 5. Sinyal yang dilewati: pola candle saat pasar setuju (`skip_odds.py`)
+
+Log bot mencatat setiap sinyal yang dilewati (odds di luar band entry) beserta
+ask asli di tick pertama sinyal. Digabung dengan trade ledger, itu 3.891
+observasi pertama per (strategi, market) dari 22-26 Des 2026, jauh lebih besar
+dari sampel trade saja, dan mencakup harga yang tidak pernah dibeli bot.
+
+- Pasar secara keseluruhan terkalibrasi: WR ≈ ask di semua kelompok harga
+  (0,60-0,65: 62,3% pada N=459; 0,90+: 96,5% pada N=453), EV ≈ 0 setelah fee.
+  Longshot rugi (ask < 0,20: WR 2,6%). Jadi mencabut batas 0,60 saja tidak cukup.
+- Satu kelompok menyimpang: **pola candle dengan ask sisi sinyal 0,60-0,75**,
+  N=542 dari 403 market, WR +5,6 poin di atas titik impas (SE 1,9), EV +$0,86
+  per trade $10 (SE klaster $0,31). Positif di kelima pola (+$0,32 s.d.
+  +$1,73), di kedua belahan waktu (+$0,94 / +$0,78) dan kedua sisi. Di band lain
+  pola yang sama nol atau negatif (0,45-0,60: -$0,33; 0,75-0,85: -$0,57), dan
+  strategi lain di band 0,60-0,75 juga nol atau negatif.
+- Model nilai wajar (close candle) tidak menjelaskan sisanya: di mana model jauh
+  di bawah ask, WR 67,5% - pasar yang benar, model basi yang salah.
+- Kesimpulan sementara: sinyal pola hanya bernilai kalau pasar menyetujuinya
+  sedang (0,60-0,75). Ini bukti di dalam sampel (2,8 sigma), sedang diuji
+  out-of-sample oleh lima akun paper `Pola * · 60-75c` sejak 26-12 21:25.
+  Evaluasi: setelah >= 200 trade, jalankan ulang skrip ini (akun baru terbaca
+  otomatis sebagai keluarga `pola`); pertahankan kalau EV > 0 dengan >= 2 SE.
+
+Catatan metode: pesan skip memakai `UP`/`DOWN` sedangkan ledger `Up`/`Down`;
+versi pertama skrip ini tidak menyamakan keduanya sehingga semua sinyal UP
+terbaca terbalik dan tabelnya menunjukkan "mispricing" palsu. Selalu cek contoh
+mentah sebelum percaya tabel.
+
 ## Skrip
 
 | Skrip | Fungsi |
@@ -119,3 +149,4 @@ daripada kenyataannya.
 | `fv_quotes.py` | Model vs ask nyata: ledger paper + rekaman quote |
 | `probe_series.py` | Observasi seri Up/Down lain (BTC/ETH/BNB 5m, BTC 15m) |
 | `analyze_probe.py` | Analisis hasil probe per seri |
+| `skip_odds.py` | Sinyal dilewati + trade ledger: WR dan EV per kelompok ask asli |

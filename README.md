@@ -118,14 +118,36 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 
 ### Yang aktif sekarang
 
-`config.yaml` - 3 akun paper pola candle, semua dengan odds entry 0.45-0.60 dan
-jendela entry candle 60-150s (entry aktual ~120-210s setelah market dibuka):
+`config.yaml` - 8 akun paper pola candle, semua dengan jendela entry candle
+60-150s (entry aktual ~120-210s setelah market dibuka). Tiga akun lama di odds
+0.45-0.60, lima akun uji di odds 0.60-0.75:
 
 | Strategi | Mode | Parameter | Status |
 |---|---|---|---|
 | `Pola engulfing-bull · 45-60c` | candle-pattern | pola `engulfing-bull` → UP | ✅ aktif |
 | `Pola marubozu-bear · 45-60c` | candle-pattern | pola `marubozu-bear` → DOWN | ✅ aktif |
 | `Pola tweezer-top · 45-60c` | candle-pattern | pola `tweezer-top` → DOWN | ✅ aktif |
+| `Pola <pola> · 60-75c` (5 pola) | candle-pattern | sama, odds 0.60-0.75 | 🧪 uji sejak 26-12 21:25 |
+
+#### Uji out-of-sample: pola yang disetujui pasar (odds 0.60-0.75)
+
+Log bot mencatat setiap sinyal yang dilewati beserta ask aslinya, sehingga
+hasil "kalau batas 0.60 dicabut" bisa diukur pada 3.891 observasi pertama per
+(strategi, market) dari 22-26 Des (`research/skip_odds.py`):
+
+| Ask sisi sinyal | N | WR | Ask rata-rata | EV per trade $10 |
+|---|---:|---:|---:|---:|
+| pola, 0.60-0.75 | 542 | +5.6 poin di atas impas (SE 1.9) | 0.66 | **+$0.86** (SE klaster $0.31) |
+| pola, 0.45-0.60 | 188 | -1.8 poin | 0.53 | -$0.33 |
+| pola, 0.75-0.85 | 190 | -4.4 poin | 0.79 | -$0.57 |
+| pola, < 0.45 | 609 | jauh di bawah harga | | rugi |
+| strategi lain, 0.60-0.75 | 480 | -3.8 s.d. -11 poin | | -$0.26 s.d. -$1.79 |
+
+Pasar secara keseluruhan terkalibrasi (WR ≈ ask di semua kelompok harga, EV ≈ 0
+setelah fee). Yang menyimpang hanyalah pola candle saat pasar setuju sedang:
+positif di kelima pola dan di kedua belahan waktu, tapi **masih bukti di dalam
+sampel** (2.8 sigma). Kelima akun `60-75c` mengujinya ke depan dengan nama
+sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 2 SE.
 
 #### Evaluasi paper 93 jam (22-12-2026 21:26 → 26-12-2026 18:27 WIB)
 

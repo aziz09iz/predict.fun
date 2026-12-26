@@ -71,6 +71,56 @@ strategies:
     entry_max_seconds: 150
     enabled: true
 
+  # -- Uji out-of-sample (26-12-2026): pola yang DISSETUJUI pasar -----------------
+  # Dari log sinyal yang dilewati (ask asli di tick pertama sinyal, 22-26 Des,
+  # research/skip_odds.py): saat ask sisi sinyal 0,60-0,75, sisi itu menang
+  # +5,6 poin di atas titik impas (N=542 dari 403 market, SE klaster 1,9 poin;
+  # EV +$0,86 per trade $10), positif di kelima pola dan di kedua belahan waktu.
+  # Di band 0,45-0,60 dan >= 0,75 pola yang sama tidak menunjukkan itu.
+  # Ini masih bukti di dalam sampel: akun berikut mengujinya ke depan dengan
+  # nama sendiri agar historisnya bersih. Putuskan setelah >= 200 trade:
+  # pertahankan kalau EV > 0 dengan >= 2 SE, jika tidak dinonaktifkan.
+  - name: Pola engulfing-bull · 60-75c
+    mode: candle-pattern
+    pattern: engulfing-bull
+    max_price: 0.75
+    min_price: 0.60
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+  - name: Pola marubozu-bear · 60-75c
+    mode: candle-pattern
+    pattern: marubozu-bear
+    max_price: 0.75
+    min_price: 0.60
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+  - name: Pola marubozu-bull · 60-75c
+    mode: candle-pattern
+    pattern: marubozu-bull
+    max_price: 0.75
+    min_price: 0.60
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+  - name: Pola tweezer-top · 60-75c
+    mode: candle-pattern
+    pattern: tweezer-top
+    max_price: 0.75
+    min_price: 0.60
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+  - name: Pola tweezer-bottom · 60-75c
+    mode: candle-pattern
+    pattern: tweezer-bottom
+    max_price: 0.75
+    min_price: 0.60
+    entry_min_seconds: 60
+    entry_max_seconds: 150
+    enabled: true
+
 trading:
   entry_cutoff_seconds: 30
   settle_fallback_seconds: 600
