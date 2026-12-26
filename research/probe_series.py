@@ -1,7 +1,7 @@
 """Pengamatan beberapa seri Up/Down Predict: apakah ada yang lebih tidak efisien?
 
 Tiap seri diambil bergantian (jeda 0,35 detik antar request): level teratas
-order book (REST Predict) + harga spot (REST Binance). Analisisnya di
+order book (REST Predict) + mid top of book Binance (REST). Analisisnya di
 analyze_probe.py. Untuk hasil yang bermakna jalankan beberapa jam (satu market
 5 menit = satu sampel EV).
 
@@ -91,7 +91,11 @@ def sample(name, prefix, step, symbol):
     asks, bids = levels(book.get("asks")), levels(book.get("bids"))
     if not asks or not bids:
         return None  # satu sisi kosong (mis. harga sudah 0.01)
-    price = float(get(f"https://api.binance.com/api/v3/ticker/price?symbol={symbol}")["price"])
+    # Harga spot = mid top of book Binance, sama dengan yang dipakai sumber settlement
+    # (Chainlink BTC/USDT dst. = mid bid/ask Binance). Harga last-trade melompat-lompat
+    # pada instrumen ber-tick besar (mis. BNB 0,1) dan bikin nilai wajar palsu.
+    book = get(f"https://api.binance.com/api/v3/ticker/bookTicker?symbol={symbol}")
+    price = (float(book["bidPrice"]) + float(book["askPrice"])) / 2
     closed = [v[1] for k, v in sorted(kl.items()) if k + 60 <= t]
     return f"{t},{name},{start},{price},{bids[-1]},{asks[0]},{sigma_ewma(closed)}\n"
 

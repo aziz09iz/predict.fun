@@ -1,7 +1,8 @@
 """Analisis hasil probe_series.py: selisih (nilai wajar - mid) per seri.
 
 Nilai wajar p = Phi(ln(harga/open) / (sigma_ewma10 * sqrt(sisa menit))), dengan
-open = open candle 1m di awal window market. Diagnostik:
+harga = mid top of book Binance dan open = open candle 1m di awal window
+market. Diagnostik:
   - spread dan |p - mid|: seberapa jauh harga pasar menyimpang dari nilai wajar
   - korelasi (p - mid) dengan pergerakan harga sejak tick sebelumnya: tanda
     harga pasar tertinggal dari harga spot

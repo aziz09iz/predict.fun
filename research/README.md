@@ -69,6 +69,10 @@ terakhir (20 Nov-26 Des) yang tidak dipakai saat melatih model:
 - Regresi hasil terhadap logit(model) + logit(ask): koefisien model +0,32,
   tidak signifikan (LR stat 0,5; berguna kalau > 6,6). Log loss: ask saja
   0,6872, model + ask 0,6870.
+- Filter edge dengan model harga live, ambil (model - ask) > 0,02: 290 trade,
+  WR 52,1%, EV +$0,08 per trade (standard error +- $0,6, jadi tidak berbeda
+  dari nol); yang dilewati WR 50,0%, EV -$0,65. Dengan model harga basi
+  filternya justru merugikan (WR 48,7%, EV -$0,75).
 - Hasil resmi market sama dengan hasil candle Binance pada 99,47% trade.
 
 Jadi pada BTC 5m dengan kecepatan bot sekarang (tick 5 detik, sinyal dari
@@ -93,10 +97,15 @@ daripada kenyataannya.
   bagian 2 `fv_quotes.py` memberi EV nyata dari trade yang dipicu
   (model - harga) > ambang.
 - **Seri lain di Predict** (ETH 5m, BNB 5m, BTC 15m): market yang lebih tipis
-  mungkin kurang efisien. `probe_series.py` mengamatinya; analisisnya
-  `analyze_probe.py`. Pengamatan 6 menit pertama hanya 1-2 market per seri,
-  terlalu sedikit untuk EV; korelasi (model - mid) dengan pergerakan harga
-  (tanda quote tertinggal): BNB +0,32, ETH +0,29, BTC 5m -0,05.
+  mungkin kurang efisien. `probe_series.py` mengamatinya dan
+  `analyze_probe.py` menganalisisnya. Pengamatan awal (menitan, 1-2 market per
+  seri) belum menunjukkan itu: selisih median (model - mid) ETH 5m 0,016 dan
+  BTC 15m 0,009, sebanding dengan BTC 5m (0,026).
+  Catatan: BNB 5m sempat terlihat sangat tidak efisien (0,076), tapi itu
+  artefak - harga BNB bergerak dalam tick 0,1 (+-2 bps, seukuran volatilitas
+  per menitnya) sehingga harga last-trade melompat-lompat. Settlement memakai
+  mid bid/ask Binance (Chainlink data stream), jadi probe sekarang memakai mid
+  top of book Binance.
 
 ## Skrip
 

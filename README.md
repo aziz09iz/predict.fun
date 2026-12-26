@@ -212,9 +212,10 @@ model tidak setuju dengan harga ask melebihi fee. Rinciannya di
 
 Kesimpulan: untuk BTC 5m pada kecepatan bot sekarang belum ada strategi model
 yang terbukti +EV, jadi tidak ada yang dideploy. Perekam quote terus
-mengumpulkan data tiap tick untuk menguji mispricing (+-500 market / 2 hari),
-dan seri lain di Predict (ETH 5m, BNB 5m, BTC 15m) diamati dengan
-`research/probe_series.py` karena market yang lebih tipis mungkin kurang efisien.
+mengumpulkan data tiap tick untuk menguji mispricing (+-500 market / 2 hari).
+Seri lain di Predict (ETH 5m, BNB 5m, BTC 15m) diamati dengan
+`research/probe_series.py`; pengamatan awal belum menunjukkan bahwa seri itu
+lebih tidak efisien daripada BTC 5m.
 
 #### Riset pola candle (backtest 336 jam - tidak tervalidasi)
 
