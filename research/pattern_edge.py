@@ -134,3 +134,46 @@ report("pola (5 pola bot)", [o for o in band if o[5] >= w0])
 report("tanpa syarat pola", [o for o in allp if inband(o) and o[5] >= w0])
 for name in TOP5:
     report(name, [o for o in pool if inband(o) and o[5] >= w0 and o[0] == name])
+
+# ---- saringan tambahan: selaras tren (return 15/60 menit sebelum sinyal) dan regime vol
+print("\n== Saringan pada pola (semua band 0,45-0,85): edge pola vs edge titik tanpa pola dengan kondisi sama ==")
+trend, vol = {}, {}
+for i in range(10, len(candles) - 6):
+    trend[candles[i].ts] = (math.log(cl[i] / cl[i - 15]), math.log(cl[i] / cl[i - 60]))
+    vol[candles[i].ts] = sig[i] / (np.median(sig[max(0, i - 720):i]) or 1e-9)
+pos_ts = {c.ts: i for i, c in enumerate(candles)}
+# titik tanpa pola perlu arah: simpan sebagai (side_is_up, p, win, ts)
+base_pts = []
+for i in range(10, len(candles) - 6):
+    c = candles[i]
+    S = c.ts - c.ts % 300
+    k = (c.ts - S) // 60
+    if k not in (1, 2) or sig[i] <= 0:
+        continue
+    j, e = POS.get(S), POS.get(S + 240)
+    if j is None or e is None or candles[e].close == candles[j].open:
+        continue
+    p_up = phi(math.log(c.close / candles[j].open) / (sig[i] * math.sqrt(4 - k)))
+    up_won = candles[e].close > candles[j].open
+    for up in (True, False):
+        p = p_up if up else 1 - p_up
+        if 0.45 <= p < 0.85:
+            base_pts.append((up, p, up_won == up, c.ts))
+# semua titik tanpa pola tidak disimpan di allp; hitung ulang ringkas dengan arah
+for label, key, buckets in (
+    ("tren 15 menit", 0, ("searah", "berlawanan")),
+    ("tren 60 menit", 1, ("searah", "berlawanan")),
+    ("regime vol (sigma EWMA / median 12 jam)", None, ("rendah <0,7", "sedang", "tinggi >1,4")),
+):
+    print(f"-- {label} --")
+    for b in buckets:
+        def match(ts, up):
+            if key is not None:
+                same = (trend[ts][key] > 0) == up
+                return same if b == "searah" else not same
+            v = vol[ts]
+            return v < 0.7 if b.startswith("rendah") else (v > 1.4 if b.startswith("tinggi") else 0.7 <= v <= 1.4)
+        ps = [o for o in pool if 0.45 <= o[2] < 0.85 and o[5] in POS and match(o[5], PATTERN_DIRECTIONS[o[0]] == UP)]
+        bs = [x for x in base_pts if match(x[3], x[0])]
+        report(f"pola {b:16s}", ps)
+        report(f"tanpa pola {b:11s}", [(None, 0, x[1], x[2], 0.0, 0) for x in bs])

@@ -5,7 +5,7 @@ order book (REST Predict) + mid top of book Binance (REST). Analisisnya di
 analyze_probe.py. Untuk hasil yang bermakna jalankan beberapa jam (satu market
 5 menit = satu sampel EV).
 
-Pemakaian: python3 -I research/probe_series.py [menit] [out.csv]
+Pemakaian: python3 -I research/probe_series.py [menit] [out.csv] [seri,seri,...]
 Butuh: API key Predict di .env proyek (PREDICTFUN_API_KEY).
 """
 import json
@@ -31,6 +31,8 @@ SERIES = {
     "bnb-5m": ("bnb-updown-5m", 300, "BNBUSDT"),
     "btc-15m": ("btc-updown-15m", 900, "BTCUSDT"),
 }
+if len(sys.argv) > 3:  # hanya seri tertentu, mis. "bnb-5m"
+    SERIES = {k: v for k, v in SERIES.items() if k in sys.argv[3].split(",")}
 
 
 def get(url, headers=None):

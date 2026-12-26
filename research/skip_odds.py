@@ -52,7 +52,11 @@ def outcome(start, window):
 
 
 LINE = re.compile(r"^(\d\d):(\d\d):(\d\d) .*SKIP (UP|DOWN).*?btc-updown-(\d+)m-(\d+).*?👥 (.+?) 📝 (.*)$")
-ODDS = re.compile(r"odds ([\d.]+)")
+# bot.log memotong pesan Telegram di 220 karakter (bot.py: _send_alert), jadi baris
+# dengan banyak strategi bisa terpotong di tengah angka ("odds 0."). Hanya terima
+# odds lengkap dengan dua desimal (format bot: f"{ask:.2f}"), sisanya dihitung
+# sebagai baris tak terbaca.
+ODDS = re.compile(r"odds (\d\.\d\d)")
 
 
 def parse_skips():
@@ -90,11 +94,33 @@ def ledger():
     con = sqlite3.connect(f"file:{ROOT / 'data' / 'paper.db'}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     out = []
-    for r in con.execute("select account, market_slug, side, odds, entry_ts from positions where candle_ts is not null"):
+    for r in con.execute("select account, market_slug, side, odds, entry_ts, status, pnl from positions where candle_ts is not null"):
         start = int(r["market_slug"].rsplit("-", 1)[1])
         out.append(dict(t=int(r["entry_ts"]), name=r["account"], side=r["side"], start=start,
-                        odds=float(r["odds"]), kind="taken"))
+                        odds=float(r["odds"]), kind="taken", status=r["status"], pnl=float(r["pnl"] or 0.0)))
     return out
+
+
+def ledger_summary(taken):
+    """Per akun, semua trade yang sudah settle: N, WR, odds rata-rata, WR impas, EV +- SE, total PnL."""
+    print("\n== Ledger per akun (trade settle, stake $10, ask asli + fee + depth) ==")
+    print(f"   {'akun':34s} {'N':>4s} {'WR':>6s} {'odds':>6s} {'impas':>6s} {'EV/trade':>9s} {'SE':>6s} {'PnL':>9s}")
+    for name in sorted({r["name"] for r in taken if r["status"] in ("WON", "LOST")}):
+        sub = [r for r in taken if r["name"] == name and r["status"] in ("WON", "LOST")]
+        e = np.array([r["pnl"] for r in sub])
+        o = np.mean([r["odds"] for r in sub])
+        w = np.mean([r["status"] == "WON" for r in sub])
+        se = e.std(ddof=1) / np.sqrt(len(e)) if len(e) > 1 else 0.0
+        print(f"   {name:34s} {len(sub):4d} {100 * w:5.1f}% {o:6.3f} {100 * o:5.1f}% {e.mean():+9.2f} {se:6.2f} {e.sum():+9.2f}")
+    sub = [r for r in taken if r["status"] in ("WON", "LOST") and r["name"].lower().startswith("pola ")]
+    for label, cond in (("semua pola 45-60c", lambda n: n.endswith("45-60c")), ("semua pola 60-75c", lambda n: n.endswith("60-75c"))):
+        ss = [r for r in sub if cond(r["name"])]
+        if not ss:
+            continue
+        e = np.array([r["pnl"] for r in ss])
+        print(f"   {label:34s} {len(ss):4d} {100 * np.mean([r['status'] == 'WON' for r in ss]):5.1f}% "
+              f"{np.mean([r['odds'] for r in ss]):6.3f} {100 * np.mean([r['odds'] for r in ss]):5.1f}% "
+              f"{e.mean():+9.2f} {e.std(ddof=1) / np.sqrt(len(e)) if len(e) > 1 else 0:6.2f} {e.sum():+9.2f}")
 
 
 def family(name):
@@ -131,6 +157,7 @@ def table(obs, title, edges):
 
 skips, unparsed = parse_skips()
 taken = ledger()
+ledger_summary(taken)
 first = {}
 for r in sorted(skips + taken, key=lambda r: r["t"]):
     first.setdefault((r["name"], r["start"]), r)
@@ -303,3 +330,24 @@ for fam in ("rsi", "lain"):
             c["won"] = not r["won"]
             sub.append(c)
     excess(sub, fam)
+
+# ---- regime volatilitas: apakah harga pasar keliru saat vol tinggi/rendah? ------
+# regulator = sigma EWMA10 saat sinyal / median 720 menit sebelumnya. Kalau maker
+# memakai estimator vol yang lebih lambat, saat lonjakan vol harga favoritnya
+# terlalu murah (WR di atas ask) dan saat vol turun terlalu mahal.
+med = np.array([np.median(sig[max(0, k - 720):k]) if k > 720 else np.nan for k in range(len(sig))])
+for r in obs:
+    k = POS.get((r["t"] // 60) * 60 - 60)
+    r["vol"] = sig[k] / med[k] if k is not None and k > 720 and med[k] > 0 else np.nan
+print("\n== Semua observasi (ask asli) menurut regime volatilitas saat sinyal ==")
+for lo, hi, lab in ((0, 0.7, "vol rendah (<0,7x median)"), (0.7, 1.4, "vol sedang"), (1.4, 9, "vol tinggi (>1,4x median)")):
+    sel = [r for r in obs if np.isfinite(r.get("vol", np.nan)) and lo <= r["vol"] < hi]
+    excess(sel, lab)
+    for blo, bhi in ((0.40, 0.60), (0.60, 0.80), (0.80, 1.01)):
+        excess([r for r in sel if blo <= r["odds"] < bhi], f"   {lab[:10]} ask {blo:.2f}-{bhi:.2f}")
+print("\n== sama, dibagi arah: model close candle lebih yakin dari ask atau tidak (semua strategi) ==")
+for lo, hi, lab in ((0, 0.7, "vol rendah"), (0.7, 1.4, "vol sedang"), (1.4, 9, "vol tinggi")):
+    for dlo, dhi in ((-9, -0.03), (-0.03, 0.03), (0.03, 9)):
+        excess([r for r in obs if np.isfinite(r.get("vol", np.nan)) and lo <= r["vol"] < hi
+                and r["p_close"] is not None and dlo <= r["p_close"] - r["odds"] < dhi],
+               f"{lab} model-ask {dlo:+.2f}..{dhi:+.2f}")

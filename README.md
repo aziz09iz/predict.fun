@@ -156,15 +156,80 @@ data log. Jadi angka +$0.86 kemungkinan fluktuasi sampel 4 hari; harapan akun
 uji sekitar impas. Kelima akun `60-75c` tetap mengujinya ke depan dengan nama
 sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 2 SE.
 
-#### Kecepatan: order book tertinggal ±100 ms dari harga spot
+**Status uji 27-12-2026 06:30 WIB** (ask asli + fee + depth, settle resmi):
 
-Probe WebSocket dua sisi (`research/probe_lag.py`, `analyze_lag.py`): mid Predict
-mencerminkan harga Binance (bookTicker) sekitar 100 ms sebelumnya (regresi
-penyimpangan model terhadap return 0,25-0,5 detik; median lag pengejaran
-lompatan ±100 ms, hanya ~6% lompatan butuh > 1 s). Bot Python di server ini
-butuh ≥ 100-150 ms untuk menerima harga dan mengirim order, jadi jendela itu
-tidak bisa diambil. Maker tidak bayar fee (dokumentasi Predict), taker bayar
-2% × min(p, 1-p) per share.
+| Kelompok | N | WR | Odds rata2 | WR impas | EV/trade | SE | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 5 akun pola `60-75c` | 73 | 52.1% | 0.665 | 66.5% | **-$2.28** | 0.89 | -$166.40 |
+| 3 akun pola `45-60c` (periode sama) | 34 | 64.7% | 0.542 | 54.2% | +$1.63 | 1.53 | +$55.44 |
+
+Belum 200 trade, jadi belum diputuskan; sejauh ini akun `60-75c` negatif
+(±-2.6 SE), sejalan dengan hasil uji 6 bulan candle. Dengan data baru, kelompok
+pola 0,60-0,75 di log + ledger turun dari +5,6 poin / +$0,86 menjadi +3,9 poin
+(SE 1,8) / +$0,61 (SE klaster $0,32), N=617 dari 437 market.
+
+#### Kecepatan: order book tertinggal ±130 ms dari harga spot
+
+Probe WebSocket dua sisi 2,5 jam (31 market, `research/probe_lag.py`,
+`analyze_lag.py`, `research/README.md` bagian 7): regresi penyimpangan model
+terhadap return harga 0,25 / 0,5 detik memberi lag tersirat 95 / 97 ms. Dari
+252 lompatan nilai wajar ≥ 1 poin: median lag pengejaran 127 ms, p90 416 ms,
+17% > 250 ms, 10% > 500 ms, 7% > 1 s. Sisa edge bersih (setelah fee) median
+-0,001; hanya 27% > 0,01. Dengan waktu reaksi 250 ms, 16 dari 252 lompatan bisa
+diambil (0,5 per market); hasil nyata 16 trade itu: WR 50%, EV -$0,25 per $10
+(SE 3,81). Bot Python di server ini butuh ≥ 100-150 ms untuk menerima harga dan
+mengirim order, jadi jendela itu tidak bisa diambil. Maker tidak bayar fee
+(dokumentasi Predict), taker bayar 2% × min(p, 1-p) per share.
+
+#### Seri lain di Predict: tidak ada yang jelas lebih tidak efisien
+
+Probe 6 jam (36.778 tick, 1 menit sekali) untuk BTC 5m, ETH 5m, BNB 5m, BTC
+15m dengan model nilai wajar masing-masing (`research/probe_series.py`,
+`analyze_probe.py`):
+
+| Seri | Market | \|p-mid\| median | korel (p-mid) vs gerak harga | EV edge > 0,02 | EV edge > 0,04 |
+|---|---:|---:|---:|---:|---:|
+| btc-5m | 73 | 0.035 | -0.013 | -$0.07 (WR 47%) | -$2.28 (WR 40%) |
+| eth-5m | 73 | 0.031 | -0.053 | -$2.15 (WR 38%) | -$3.62 (WR 32%) |
+| btc-15m | 25 | 0.027 | +0.019 | -$0.89 (WR 48%) | -$0.10 (WR 57%) |
+| bnb-5m | 73 | 0.060 | +0.011 | +$2.02 (WR 58%) | +$2.05 (WR 58%) |
+
+BNB 5m satu-satunya positif, tapi hanya 1,2 SE dan harga BNB di model
+melompat-lompat karena grid top of book yang kasar; probe BNB 6 jam tambahan
+sedang berjalan. Korelasi nol di semua seri: pasar tidak tertinggal dari spot.
+
+#### Pembalikan lompatan harga jangka pendek: tidak ada
+
+10 hari candle 1 detik Binance (864.000 detik, `research/fetch_1s.py`,
+`jump_reversal.py`): setelah lompatan ≥ 3-5 bps dalam 1-15 detik, return 1-60
+detik berikutnya searah lompatan +0,1 s.d. +0,4 bps (bukan berbalik). Untuk
+lompatan di dalam window 5 menit, hasil sisi murah (melawan lompatan) vs random
+walk -0,1 s.d. -2,2 poin. Jadi tidak ada strategi pembalikan dan tidak ada
+alasan masuk maker menunggu pembalikan.
+
+#### Predict vs Polymarket: beda harga karena kontraknya beda
+
+Polymarket punya market dengan slug yang sama (`btc-updown-5m-<epoch>`), tapi
+aturannya TWAP 60 detik (Chainlink `btc-usd-twap-60s-streams`,
+`twapLookbackSeconds: 60`) sedangkan Predict memakai harga titik di awal dan
+akhir window. Probe WebSocket 15 menit (4 window, 2.663 titik,
+`research/probe_venues.py`, `analyze_venues.py`):
+
+- Selisih mid Predict - Polymarket: median -0,02, p10 -0,17, p90 +0,14;
+  \|selisih\| median 0,10 (88% > 0,02, 50% > 0,10).
+- Model yang cocok: Predict dengan p titik (median \|mid-model\| 0,0325 vs
+  Polymarket 0,1062); Polymarket dengan p TWAP 60 detik **sebelum** window
+  (0,0387 vs Predict 0,0741). Jadi selisih harga = selisih definisi kontrak.
+- Lead-lag: korelasi perubahan mid 1 detik puncak di tau 0 (+0,756).
+- Pasangan lintas venue bukan arb bebas risiko (kontrak beda: bayar 0 kalau
+  hasil kedua venue beda merugikan). Dengan 10 hari candle 1 detik (2.878
+  window), kedua venue sepakat 87,7%; EV pasangan di harga adil +0,017 per
+  share, kalah oleh fee taker (Polymarket 5% × p × (1-p) + Predict 2% ×
+  min(p, 1-p) ≈ 0,019-0,022 per share).
+- Trade uji "ikuti Polymarket di Predict" (celah > 0,02): N=3, WR 67%,
+  EV +$2,12 (SE 6,07) - tidak bermakna.
+
+Rincian: `research/README.md` bagian 9.
 
 #### Evaluasi paper 93 jam (22-12-2026 21:26 → 26-12-2026 18:27 WIB)
 
@@ -252,9 +317,11 @@ model tidak setuju dengan harga ask melebihi fee. Rinciannya di
 Kesimpulan: untuk BTC 5m pada kecepatan bot sekarang belum ada strategi model
 yang terbukti +EV, jadi tidak ada yang dideploy. Perekam quote terus
 mengumpulkan data tiap tick untuk menguji mispricing (+-500 market / 2 hari).
-Seri lain di Predict (ETH 5m, BNB 5m, BTC 15m) diamati dengan
-`research/probe_series.py`; pengamatan awal belum menunjukkan bahwa seri itu
-lebih tidak efisien daripada BTC 5m.
+Seri lain di Predict (ETH 5m, BNB 5m, BTC 15m) diuji dengan probe 6 jam:
+tidak ada yang jelas lebih tidak efisien (lihat bagian "Seri lain di Predict"
+di atas; BNB 5m +$2,02 masih 1,2 SE). Uji lag, pembalikan lompatan, dan
+Predict vs Polymarket juga tidak menemukan niche yang bisa diambil; rincian di
+`research/README.md` bagian 4, 7, 8, 9.
 
 #### Riset pola candle (backtest 336 jam - tidak tervalidasi)
 

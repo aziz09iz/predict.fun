@@ -137,7 +137,11 @@ for lo, hi in ((JUMP, 0.02), (0.02, 0.04), (JUMP, 9)):
     if len(sel) < 3:
         print(f"{lo:5.2f}-{hi:5.2f}: N={len(sel)} (terlalu sedikit)")
         continue
-    won = np.array([ends[int(e[0])] == (e[1] == 1) for e in sel if int(e[0]) in ends], float)
+    sel = sel[[int(e[0]) in ends for e in sel]]  # hanya market yang sudah selesai
+    if len(sel) < 3:
+        print(f"{lo:5.2f}-{hi:5.2f}: N={len(sel)} market selesai (terlalu sedikit)")
+        continue
+    won = np.array([ends[int(e[0])] == (e[1] == 1) for e in sel], float)
     price, pm = sel[:, 4], sel[:, 5]
     sh = STAKE / price
     fee = sh * FEE * np.minimum(price, 1 - price)
