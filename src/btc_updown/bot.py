@@ -169,6 +169,7 @@ class Bot:
                 cfg.quotes_db_path, self.odds, self.market_fn, self.feed.closed_candles,
                 candle_limit=cfg.candle_limit, sample_seconds=cfg.quotes_sample_seconds,
                 levels=cfg.quotes_levels, clock=clock, log=self.log,
+                price_fn=getattr(self.feed, "last_price", None),
             )
 
         self.running = True

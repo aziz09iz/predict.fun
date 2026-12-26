@@ -19,11 +19,13 @@ paper:
 # Perekam bid/ask asli order book: data riset untuk backtest realistis
 # (python -m btc_updown.backtest --quotes data/quotes.db). Tidak memengaruhi
 # entry strategi. Backtest timeseries tidak terbukti, jadi ke depan bukti
-# harus memakai harga asli dari rekaman ini.
+# harus memakai harga asli dari rekaman ini. Tiap tick menyimpan top of book
+# + harga BTC; level order book hanya pada detik-detik pertama setelah candle
+# 1m tutup.
 quotes:
   enabled: true
   db_path: data/quotes.db
-  sample_seconds: 15  # rekam selama N detik pertama setelah tiap candle 1m tutup
+  sample_seconds: 15  # level order book disimpan selama N detik pertama setelah candle 1m tutup
   levels: 5           # jumlah level order book yang disimpan (0 = hanya top of book)
 
 # Satu akun paper per strategi.

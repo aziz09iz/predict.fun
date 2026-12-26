@@ -39,7 +39,7 @@ class FakeOdds:
         return {
             "bid": self.bid, "ask": self.ask, "src": "ws",
             "bids": [[0.49, 40.0], [0.50, 25.0]][:levels], "asks": [[0.55, 30.0], [0.56, 80.0]][:levels],
-            "bid_size": 25.0, "ask_size": 30.0,
+            "bid_size": 25.0 if levels else None, "ask_size": 30.0 if levels else None,
         }
 
 
@@ -115,21 +115,59 @@ class RecorderCase(unittest.TestCase):
         )
         self.assertEqual((rec.rows, rec.last_ts), (1, 1123.0))
 
-    def test_sample_only_right_after_a_candle_of_this_market(self):
-        inside = Candle(1060, 100, 100, 100, 100)      # tutup 1120
-        previous = Candle(940, 100, 100, 100, 100)     # tutup 1000 = tepat saat market dibuka
-        older = Candle(880, 100, 100, 100, 100)        # tutup 940, milik market sebelumnya
+    def test_full_snapshot_only_right_after_candle_close(self):
+        inside = Candle(1060, 100, 101, 99, 100)      # tutup 1120
+        previous = Candle(940, 100, 101, 99, 100)     # tutup 1000 = tepat saat market dibuka
+        older = Candle(880, 100, 101, 99, 100)        # tutup 940, milik market sebelumnya
         rec, market = self.recorder(candles=[inside], now=1120 + 15)
-        self.assertTrue(rec.sample(market))            # batas atas sample_seconds
-        self.clock.now = 1120 + 15.1
-        self.assertFalse(rec.sample(market))           # terlambat
+        self.assertTrue(rec.sample(market))            # batas atas sample_seconds: snapshot lengkap
+        self.clock.now = 1136
+        self.assertTrue(rec.sample(market))            # setelahnya: snapshot ringan, tetap tiap tick
         rec.candles_fn = lambda limit: [older]
         self.clock.now = 1005
-        self.assertFalse(rec.sample(market))           # candle market sebelumnya
+        self.assertFalse(rec.sample(market))           # candle milik market sebelumnya
         rec.candles_fn = lambda limit: [previous]
         self.assertTrue(rec.sample(market))            # candle yang tutup tepat saat market mulai
-        self.assertEqual(rec.rows, 2)
-        self.assertEqual(sorted(r["candle_ts"] for r in self.rows()), [940, 1060])
+        rows = sorted(self.rows(), key=lambda r: r["ts"])
+        self.assertEqual([(r["candle_ts"], r["ts"]) for r in rows], [(940, 1005), (1060, 1135), (1060, 1136)])
+        self.assertEqual([r["levels"] is None for r in rows], [False, False, True])
+
+    def test_light_row_carries_btc_price_without_order_book(self):
+        rec, market = self.recorder(candles=[Candle(1060, 100, 101, 99, 100)], now=1140)
+        rec.price_fn = lambda: 45123.5
+        self.assertTrue(rec.sample(market))
+        row = self.rows()[0]
+        self.assertEqual((row["ts"], row["btc"], row["yes_ask"]), (1140, 45123.5, 0.55))
+        self.assertIsNone(row["levels"])
+        self.assertEqual((row["bid_size"], row["ask_size"]), (None, None))
+        self.assertEqual(self.odds.calls, [0])         # order book tidak diminta untuk baris ringan
+
+        def boom():
+            raise RuntimeError("harga hilang")
+
+        rec.price_fn = boom
+        self.clock.now = 1141
+        self.assertTrue(rec.sample(market))            # harga hilang tidak menghentikan rekaman
+        self.assertIsNone(self.rows("SELECT btc FROM quotes WHERE ts = 1141")[0]["btc"])
+
+    def test_old_schema_without_btc_column_is_migrated(self):
+        Path(self.path).parent.mkdir(parents=True)
+        db = sqlite3.connect(self.path)
+        db.executescript(
+            "CREATE TABLE quotes (ts INTEGER NOT NULL, slug TEXT NOT NULL, candle_ts INTEGER NOT NULL, "
+            "yes_bid REAL, yes_ask REAL, bid_size REAL, ask_size REAL, src TEXT, levels TEXT, "
+            "PRIMARY KEY (slug, candle_ts, ts)) WITHOUT ROWID;"
+        )
+        db.execute("INSERT INTO quotes VALUES (1123,'btc-updown-5m-1000',1060,0.50,0.55,25,30,'ws',NULL)")
+        db.commit()
+        db.close()
+        rec, market = self.recorder(candles=[Candle(1060, 100, 101, 99, 100)], now=1124)
+        rec.price_fn = lambda: 100.0
+        self.assertTrue(rec.sample(market))
+        self.assertEqual(
+            [(r["ts"], r["btc"], r["yes_ask"]) for r in self.rows("SELECT ts, btc, yes_ask FROM quotes ORDER BY ts")],
+            [(1123, None, 0.55), (1124, 100.0, 0.55)],
+        )
 
     def test_same_second_is_not_duplicated(self):
         rec, market = self.recorder(candles=[Candle(1060, 100, 100, 100, 100)], now=1121)
@@ -153,7 +191,7 @@ class RecorderCase(unittest.TestCase):
         self.assertEqual(self.odds.calls, [0])
         row = self.rows()[0]
         self.assertEqual(json.loads(row["levels"]), {"bids": [], "asks": []})
-        self.assertEqual((row["bid_size"], row["ask_size"]), (25.0, 30.0))  # apa adanya dari book_snapshot
+        self.assertEqual((row["bid_size"], row["ask_size"]), (None, None))  # tanpa order book tidak ada ukuran
 
     def test_finalize_fills_official_outcome_after_market_end(self):
         rec, market = self.recorder(candles=[Candle(1060, 100, 100, 100, 100)])

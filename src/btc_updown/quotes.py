@@ -1,20 +1,25 @@
-"""Perekam bid/ask asli order book untuk backtest yang realistis.
+"""Perekam bid/ask asli order book untuk riset dan backtest yang realistis.
 
 Backtest timeseries Predict tidak bisa dipakai sebagai bukti: metrik ``chance``
 bukan ask order book (2-3 titik per market, bisa 60 detik basi), sehingga
 trade-nya hampir tidak sama dengan trade paper. Modul ini menyimpan apa yang
-benar-benar dilihat bot: snapshot order book token Yes (UP) pada detik-detik
-pertama setelah tiap candle 1m tutup, lalu hasil resmi market setelah selesai.
+benar-benar dilihat bot tiap tick selama market 5 menit berjalan:
+
+- snapshot ringan: top-of-book token Yes (UP) + harga BTC terakhir, tiap tick;
+- snapshot lengkap: ditambah ``quotes.levels`` level order book, hanya pada
+  ``quotes.sample_seconds`` pertama setelah sebuah candle 1m tutup;
+- hasil resmi market, diisi setelah market selesai.
 
 Rekaman tidak terikat strategi, jadi bisa dipakai untuk backtest sinyal apa pun
 (``python -m btc_updown.backtest --quotes data/quotes.db``).
 
 Skema SQLite (default ``data/quotes.db``)::
 
-    quotes(slug, candle_ts, ts, yes_bid, yes_ask, bid_size, ask_size, src, levels)
+    quotes(ts, slug, candle_ts, btc, yes_bid, yes_ask, bid_size, ask_size, src, levels)
     quote_markets(slug, start_ts, end_ts, resolved, attempts, updated_at)
 
-Sisi DOWN dicerminkan seperti di ``PredictOdds``: ask DOWN = 1 - yes_bid.
+Semua harga quote adalah harga token Yes. Sisi DOWN dicerminkan seperti di
+``PredictOdds``: ask DOWN = 1 - yes_bid.
 """
 
 import json
@@ -29,13 +34,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS quotes (
     ts        INTEGER NOT NULL,  -- waktu snapshot (epoch detik)
     slug      TEXT    NOT NULL,
-    candle_ts INTEGER NOT NULL,  -- open time candle 1m yang baru tutup
+    candle_ts INTEGER NOT NULL,  -- open time candle 1m terakhir yang sudah tutup
+    btc       REAL,              -- harga BTC terakhir saat snapshot
     yes_bid   REAL,
     yes_ask   REAL,
     bid_size  REAL,
     ask_size  REAL,
     src       TEXT,              -- ws | rest
-    levels    TEXT,              -- JSON {"bids": [[harga, size], ...], "asks": [...]}
+    levels    TEXT,              -- JSON {"bids": [[harga, size], ...], "asks": [...]}; NULL kalau ringan
     PRIMARY KEY (slug, candle_ts, ts)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS quotes_ts ON quotes (ts);
@@ -49,9 +55,14 @@ CREATE TABLE IF NOT EXISTS quote_markets (
 );
 """
 
+INSERT_QUOTE = (
+    "INSERT OR IGNORE INTO quotes (ts, slug, candle_ts, btc, yes_bid, yes_ask, bid_size, ask_size, src, levels) "
+    "VALUES (?,?,?,?,?,?,?,?,?,?)"
+)
+
 
 class QuoteRecorder:
-    """Rekam snapshot order book tiap market 5 menit.
+    """Rekam snapshot order book tiap tick market 5 menit.
 
     Semua metode best effort: error DB/jaringan hanya di-log (paling sering
     sekali per 10 menit) dan tidak pernah melempar ke loop bot.
@@ -68,11 +79,13 @@ class QuoteRecorder:
         levels: int = 5,
         clock=time.time,
         log=None,
+        price_fn=None,
     ):
         self.db_path = str(db_path)
         self.odds = odds
         self.market_fn = market_fn
         self.candles_fn = candles_fn
+        self.price_fn = price_fn  # callable -> harga BTC terakhir (float | None)
         self.candle_limit = candle_limit
         self.sample_seconds = float(sample_seconds)
         self.levels = int(levels)
@@ -93,6 +106,9 @@ class QuoteRecorder:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.execute("PRAGMA synchronous=NORMAL")
                 db.executescript(SCHEMA)
+                if "btc" not in {row["name"] for row in db.execute("PRAGMA table_info(quotes)")}:
+                    db.execute("ALTER TABLE quotes ADD COLUMN btc REAL")  # skema lama (sebelum kolom btc)
+                    db.commit()
                 self._db = db
                 self.rows = db.execute("SELECT COUNT(*) FROM quotes").fetchone()[0]
                 self.last_ts = float(db.execute("SELECT MAX(ts) FROM quotes").fetchone()[0] or 0)
@@ -115,12 +131,15 @@ class QuoteRecorder:
 
     # -- rekam ---------------------------------------------------------------
     def sample(self, market) -> bool:
-        """Simpan satu snapshot bila candle 1m terakhir baru saja tutup.
+        """Simpan satu snapshot per detik selama market berjalan.
 
-        Return True kalau baris baru ditulis. Satu baris per detik per candle.
+        Snapshot ringan (top of book + harga BTC) ditulis tiap tick; snapshot
+        lengkap dengan level order book hanya selama ``sample_seconds`` pertama
+        setelah candle 1m terakhir tutup. Return True kalau baris baru ditulis.
         """
         if not market.slug:
             return False
+        now = self.clock()
         try:
             candles = self.candles_fn(self.candle_limit)
         except Exception as exc:  # noqa: BLE001 - best effort
@@ -130,30 +149,36 @@ class QuoteRecorder:
             return False
         candle = candles[-1]
         close_ts = candle.ts + 60
-        now = self.clock()
-        # Hanya candle yang tutup di dalam market ini (termasuk yang tutup tepat
-        # saat market dibuka) dan hanya selama sample_seconds pertama.
-        if close_ts < market.start_ts or close_ts > now or now - close_ts > self.sample_seconds:
+        # Hanya selama candle 1m terakhir milik market ini (termasuk yang tutup
+        # tepat saat market dibuka).
+        if close_ts < market.start_ts or close_ts > now:
             return False
+        full = now - close_ts <= self.sample_seconds
         try:
-            snap = self.odds.book_snapshot(market, self.levels)
+            snap = self.odds.book_snapshot(market, self.levels if full else 0)
         except Exception as exc:  # noqa: BLE001 - sumber quote best effort
             self.warn("snapshot", exc)
             return False
         if snap.get("ask") is None and snap.get("bid") is None:
             return False  # belum ada quote (mis. WS baru berganti market)
+        btc = None
+        if self.price_fn is not None:
+            try:
+                btc = float(self.price_fn())
+            except Exception:  # noqa: BLE001 - harga best effort
+                btc = None
         db = self._conn()
         if db is None:
             return False
         try:
             cur = db.execute(
-                "INSERT OR IGNORE INTO quotes VALUES (?,?,?,?,?,?,?,?,?)",
+                INSERT_QUOTE,
                 (
-                    int(now), market.slug, candle.ts,
+                    int(now), market.slug, candle.ts, btc,
                     snap.get("bid"), snap.get("ask"),
                     snap.get("bid_size"), snap.get("ask_size"),
                     snap.get("src", "none"),
-                    json.dumps({"bids": snap.get("bids") or [], "asks": snap.get("asks") or []}),
+                    json.dumps({"bids": snap.get("bids") or [], "asks": snap.get("asks") or []}) if full else None,
                 ),
             )
             db.execute(

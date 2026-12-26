@@ -34,8 +34,9 @@ sebelum mengaktifkannya.
   di-inject untuk integrasi atau backtest.
 - **Backtest** historis dengan banyak varian dan walk-forward; mode `--quotes`
   memakai bid/ask asli yang direkam bot.
-- **Perekam quote**: menyimpan bid/ask asli order book (`data/quotes.db`) pada
-  detik-detik pertama setelah tiap candle 1m tutup, plus hasil resmi market.
+- **Perekam quote**: menyimpan bid/ask asli order book (`data/quotes.db`) tiap
+  tick selama market berjalan (top of book + harga BTC; level order book pada
+  detik-detik pertama setelah candle 1m tutup), plus hasil resmi market.
 
 ## Strategi yang tersedia
 
@@ -379,7 +380,7 @@ Dua file, dipisah jelas:
 | `paper.db_path` | `data/paper.db` | Ledger SQLite |
 | `quotes.enabled` | `false` | Rekam bid/ask asli order book ke `quotes.db` untuk backtest `--quotes` |
 | `quotes.db_path` | `data/quotes.db` | SQLite rekaman quote (hanya data riset, aman dihapus) |
-| `quotes.sample_seconds` | `15` | Rekam selama N detik pertama setelah tiap candle 1m tutup |
+| `quotes.sample_seconds` | `15` | Level order book disimpan selama N detik pertama setelah candle 1m tutup (di luar itu hanya top of book) |
 | `quotes.levels` | `5` | Level order book yang disimpan (0 = hanya top of book) |
 | `strategies` | 2 strategi | Daftar strategi (satu akun per item) |
 | `strategies[].min_price` | `0` | Odds minimum untuk entry (dicek ulang setelah latensi & depth) |
