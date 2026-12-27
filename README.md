@@ -241,11 +241,11 @@ Tiga uji tambahan, semuanya negatif (tidak ada niche baru):
   0 (+0,336; lag ±1 sekitar ±0,06): update bersamaan, tidak ada yang
   tertinggal. Trade uji target 15m EV -$1,19 s.d. -$2,67; target 5m EV +$0,52
   (SE 1,60) / +$6,01 (SE 3,63, N=31) / -$0,17 (N=5): tidak signifikan.
-- **Quote tick-level `data/quotes.db`** (`research/quotes_ev.py`, 7.650 quote
-  dari 140 market selesai): pasar terkalibrasi dalam ±5 poin di semua
-  kelompok mid. Beli favorit di akhir window (sisa < 60/120 dtk, harga ≥ 0,80
-  / 0,90) EV -$0,01 s.d. -$0,78. Trade model nilai wajar (`p - ask` > 0 /
-  0,02 / 0,04 / 0,06) EV -$1,17 s.d. -$2,20. Semua negatif.
+- **Quote tick-level `data/quotes.db`** (`research/quotes_ev.py`, 11.320 quote
+  dari 206 market selesai, 27-12 12:29 WIB): pasar terkalibrasi dalam ±5 poin
+  di semua kelompok mid. Beli favorit di akhir window (sisa < 60/120 dtk,
+  harga ≥ 0,80 / 0,90) EV -$0,18 s.d. -$0,88. Trade model nilai wajar
+  (`p - ask` > 0 / 0,02 / 0,04 / 0,06) EV -$0,25 s.d. -$1,27. Semua negatif.
 - **Pola candle vs harga pasar nyata** (`research/pattern_price_check.py`,
   `data/market_cache.json`, 1.628 sinyal dengan harga di waktu sinyal): band
   0,60-0,75 EV +$0,34 (SE klaster 0,48, N=316) sedangkan baseline tanpa
@@ -255,14 +255,15 @@ Tiga uji tambahan, semuanya negatif (tidak ada niche baru):
 - **Sinyal microstructure `quotes.db`** (`research/quotes_signals.py`): edge
   model per sisa waktu, fade awal window, dan reversal mid 15/30/60 dtk
   semuanya negatif. Satu-satunya positif: imbalance top of book (bid_size vs
-  ask_size) — koef logistik +0,148 (SE cluster 0,084, z +1,77); trade saat
-  \|imbalance\| > 0,6: N=142, WR 62,0%, ask 0,517, EV +$1,52 (SE 0,79).
-  Belum 2 SE dan hanya 2.098 quote punya ukuran top of book, jadi ini kandidat
-  lemah yang dipantau seiring `quotes.db` bertambah, bukan niche.
+  ask_size) — koef logistik +0,152 (SE cluster 0,070, z +2,18); trade saat
+  \|imbalance\| > 0,6: N=207, WR 58,9%, ask 0,514, EV +$1,05 (SE 0,68).
+  EV-nya masih < 2 SE dan ambangnya dipilih setelah melihat data, jadi ini
+  kandidat lemah yang dipantau seiring `quotes.db` bertambah, bukan niche.
 
-Probe 6 jam lanjutan sedang berjalan (mulai 27-12 06:28 WIB: BNB 5m; 06:56
-WIB: ETH 15m + BNB 15m) untuk mengecek apakah seri 15m yang lebih tipis
-kurang efisien. Rincian lengkap: `research/README.md` bagian 10-12.
+Probe lanjutan 6 jam untuk BNB 5m sudah selesai (72 market, EV edge > 0,02
++$0,94, SE 1,27; gabungan dengan probe pertama 141 trade EV +$1,38, SE 0,92,
+t 1,51): belum signifikan. Probe ETH 15m + BNB 15m mulai 27-12 06:56 WIB dan
+selesai ±12:56 WIB. Rincian lengkap: `research/README.md` bagian 4, 10-13.
 
 #### Evaluasi paper 93 jam (22-12-2026 21:26 → 26-12-2026 18:27 WIB)
 
@@ -349,8 +350,8 @@ model tidak setuju dengan harga ask melebihi fee. Rinciannya di
 
 Kesimpulan: untuk BTC 5m pada kecepatan bot sekarang belum ada strategi model
 yang terbukti +EV, jadi tidak ada yang dideploy. Perekam quote sudah menguji
-7.650 quote dari 140 market selesai: kalibrasi pasar baik dan EV trade model
-negatif (-$1,17 s.d. -$2,20). Seri lain di Predict (ETH 5m, BNB 5m, BTC 15m)
+11.320 quote dari 206 market selesai: kalibrasi pasar baik dan EV trade model
+negatif (-$0,25 s.d. -$1,27). Seri lain di Predict (ETH 5m, BNB 5m, BTC 15m)
 diuji dengan probe 6 jam: tidak ada yang jelas lebih tidak efisien (lihat
 bagian "Seri lain di Predict" di atas; BNB 5m +$2,02 masih 1,2 SE). Uji lag,
 pembalikan lompatan, Predict vs Polymarket, lintas timeframe 5m-15m, dan pola

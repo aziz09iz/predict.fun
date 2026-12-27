@@ -105,7 +105,7 @@ daripada kenyataannya.
 
 - **Mispricing tick-level di BTC 5m**: apakah quote pasar tertinggal dari harga
   spot pada tingkat yang bisa dikalahkan. Perekam quote menyimpan top of book +
-  harga BTC tiap tick ke `data/quotes.db`. Uji pada 139 market selesai (bagian
+  harga BTC tiap tick ke `data/quotes.db`. Uji pada 206 market selesai (bagian
   11): pasar terkalibrasi dan edge model negatif. Data terus bertambah; ulangi
   `quotes_ev.py` setelah ratusan market.
 - **Seri lain di Predict** (ETH 5m, BNB 5m, BTC 15m): market yang lebih tipis
@@ -133,10 +133,19 @@ karena grid harga BNB yang kasar, jadi belum bukti. Korelasi (p-mid) dengan
 pergerakan harga nol di semua seri: pasar tidak tertinggal dari spot di seri
 mana pun.
 
-Probe lanjutan (360 menit, mulai 27-12-2026): BNB 5m mulai 06:28 WIB ke
-`data/research/series_probe_bnb.csv`, ETH 15m + BNB 15m mulai 06:56 WIB ke
-`data/research/series_probe_15m.csv` (tanpa BTC 5m karena BTC 5m diukur
-terpisah). Hasil dianalisis oleh `analyze_probe.py` setelah selesai.
+**Probe lanjutan BNB 5m (360 menit, 27-12 06:25-12:25 WIB, 36.495 tick, 73
+market):** `analyze_probe.py data/research/series_probe_bnb.csv` memberi
+|p-mid| median 0,0684 · p90 0,168 · korel gerak +0,021; 72 market selesai;
+EV edge > 0,02 +$0,94/trade (WR 53%, SE 1,27) dan edge > 0,04 +$0,01 (WR 47%,
+SE 1,30). Gabungan dengan probe pertama (141 trade, 146 market): WR 54,6%, ask
+0,473, EV +$1,38 (SE 0,92, t +1,51). Tidak konsisten: paruh awal +$2,54 (SE
+1,30) vs paruh akhir +$0,24 (SE 1,29); sisi Up +$0,33 (SE 1,37, N=65) vs Down
++$2,28 (SE 1,24, N=76). Jadi tetap belum signifikan dan belum bukti; kesimpulan
+"tidak ada seri yang jelas lebih tidak efisien" tidak berubah.
+
+Probe lanjutan ETH 15m + BNB 15m (360 menit, mulai 06:56 WIB, file
+`data/research/series_probe_15m.csv`) dijalankan bersamaan dan dianalisis
+dengan `analyze_probe.py` setelah selesai.
 
 ### 5. Sinyal yang dilewati: pola candle saat pasar setuju (`skip_odds.py`)
 
@@ -382,8 +391,8 @@ Perintah: `.venv-research/bin/python -I research/cross_timeframe.py`
 ### 11. EV tick-level dari quote asli (`quotes_ev.py`)
 
 `data/quotes.db` menyimpan top of book Up (`yes_bid`/`yes_ask`) + harga BTC
-tiap ±5 detik. Hasil per 27-12-2026 06:59 WIB: 7.650 quote dari 140 market
-selesai (26-12 19:20 s.d. 27-12 06:59 WIB), 54,6 quote per market, spread
+tiap ±5 detik. Hasil per 27-12-2026 12:29 WIB: 11.320 quote dari 206 market
+selesai (26-12 19:20 s.d. 27-12 12:29 WIB), 55,0 quote per market, spread
 median 0,010. Harga ask asli: Up = `yes_ask`, Down = `1 - yes_bid`; fee
 Predict 2% × min(p, 1-p); stake $10.
 
@@ -391,18 +400,18 @@ Predict 2% × min(p, 1-p); stake $10.
 
    | Mid Up | N | mid | WR Up | selisih |
    |---|---:|---:|---:|---:|
-   | 0,00-0,10 | 616 | 0,046 | 2,4% | -2,2 ±0,6 |
-   | 0,10-0,20 | 429 | 0,152 | 14,9% | -0,3 ±1,7 |
-   | 0,20-0,30 | 626 | 0,253 | 26,5% | +1,2 ±1,8 |
-   | 0,30-0,40 | 924 | 0,354 | 34,8% | -0,6 ±1,6 |
-   | 0,40-0,50 | 1.149 | 0,454 | 41,3% | -4,1 ±1,5 |
-   | 0,50-0,60 | 1.026 | 0,546 | 58,8% | +4,1 ±1,5 |
-   | 0,60-0,70 | 815 | 0,652 | 70,2% | +5,0 ±1,6 |
-   | 0,70-0,80 | 719 | 0,748 | 79,8% | +5,0 ±1,5 |
-   | 0,80-0,90 | 554 | 0,850 | 87,4% | +2,3 ±1,4 |
-   | 0,90-1,00 | 792 | 0,950 | 94,9% | -0,1 ±0,8 |
+   | 0,00-0,10 | 936 | 0,048 | 3,8% | -1,0 ±0,6 |
+   | 0,10-0,20 | 686 | 0,151 | 18,7% | +3,5 ±1,5 |
+   | 0,20-0,30 | 956 | 0,252 | 29,1% | +3,9 ±1,5 |
+   | 0,30-0,40 | 1.346 | 0,355 | 37,7% | +2,2 ±1,3 |
+   | 0,40-0,50 | 1.655 | 0,453 | 40,8% | -4,5 ±1,2 |
+   | 0,50-0,60 | 1.493 | 0,548 | 54,9% | +0,1 ±1,3 |
+   | 0,60-0,70 | 1.252 | 0,651 | 65,4% | +0,3 ±1,3 |
+   | 0,70-0,80 | 1.089 | 0,747 | 79,3% | +4,6 ±1,2 |
+   | 0,80-0,90 | 798 | 0,850 | 87,6% | +2,6 ±1,2 |
+   | 0,90-1,00 | 1.109 | 0,951 | 95,4% | +0,3 ±0,6 |
 
-   Gambaran 140 market: pasar berada dalam ±5 poin dari mid, dan selisih itu
+   Gambaran 206 market: pasar berada dalam ±5 poin dari mid, dan selisih itu
    berayun naik-turun antar kelompok harga (bukan edge yang konsisten). SE di
    kolom atas adalah SE per tick; tick dalam market yang sama berkorelasi, jadi
    SE asli lebih besar.
@@ -411,24 +420,24 @@ Predict 2% × min(p, 1-p); stake $10.
 
    | Aturan | Sisi | N | WR | ask | EV | SE |
    |---|---|---:|---:|---:|---:|---:|
-   | sisa < 60 dtk, harga ≥ 0,90 | Up | 61 | 93,4% | 0,944 | -$0,12 | 0,33 |
-   | sisa < 60 dtk, harga ≥ 0,90 | Down | 59 | 89,8% | 0,941 | -$0,46 | 0,42 |
-   | sisa < 120 dtk, harga ≥ 0,80 | Up | 80 | 87,5% | 0,874 | -$0,01 | 0,45 |
-   | sisa < 120 dtk, harga ≥ 0,80 | Down | 78 | 80,8% | 0,873 | -$0,78 | 0,53 |
-   | sisa < 120 dtk, harga ≥ 0,90 | Up | 72 | 93,1% | 0,932 | -$0,02 | 0,33 |
-   | sisa < 120 dtk, harga ≥ 0,90 | Down | 68 | 88,2% | 0,932 | -$0,55 | 0,42 |
+   | sisa < 60 dtk, harga ≥ 0,90 | Up | 90 | 92,2% | 0,943 | -$0,24 | 0,30 |
+   | sisa < 60 dtk, harga ≥ 0,90 | Down | 90 | 90,0% | 0,939 | -$0,43 | 0,34 |
+   | sisa < 120 dtk, harga ≥ 0,80 | Up | 118 | 85,6% | 0,875 | -$0,25 | 0,38 |
+   | sisa < 120 dtk, harga ≥ 0,80 | Down | 119 | 79,8% | 0,872 | -$0,88 | 0,42 |
+   | sisa < 120 dtk, harga ≥ 0,90 | Up | 107 | 91,6% | 0,932 | -$0,18 | 0,29 |
+   | sisa < 120 dtk, harga ≥ 0,90 | Down | 103 | 87,4% | 0,928 | -$0,60 | 0,35 |
 
-   Semua negatif atau nol: membeli favorit di menit terakhir tidak memberi EV.
+   Semua negatif: membeli favorit di menit terakhir tidak memberi EV.
 
 3. **Model nilai wajar** (tick pertama per market dengan `p - ask` > ambang,
    p = Phi(ln(BTC/open) / (sigma_ewma10 × akar sisa menit))):
 
    | Ambang | N | WR | ask | EV | SE |
    |---:|---:|---:|---:|---:|---:|
-   | 0,00 | 132 | 39,4% | 0,458 | -$1,70 | 0,92 |
-   | 0,02 | 132 | 42,4% | 0,462 | -$1,17 | 0,95 |
-   | 0,04 | 131 | 39,7% | 0,477 | -$2,20 | 0,92 |
-   | 0,06 | 129 | 39,5% | 0,468 | -$2,20 | 0,94 |
+   | 0,00 | 206 | 41,3% | 0,462 | -$1,27 | 0,77 |
+   | 0,02 | 206 | 46,1% | 0,462 | -$0,25 | 0,77 |
+   | 0,04 | 205 | 45,9% | 0,470 | -$0,48 | 0,79 |
+   | 0,06 | 203 | 43,8% | 0,462 | -$0,70 | 0,84 |
 
    Semua negatif: model EWMA 10 menit tidak menemukan mispricing yang bisa
    diambil setelah spread dan fee.
@@ -492,41 +501,40 @@ Perintah: `.venv-research/bin/python -I research/pattern_price_check.py`
 
 ### 13. Sinyal microstructure `quotes.db` (`quotes_signals.py`)
 
-Data: 7.740 quote dari 143 market selesai; 2.098 quote punya ukuran top of book
-(`bid_size`/`ask_size`), 7.204 punya model nilai wajar. Semua trade: ask asli,
+Data: 11.350 quote dari 208 market selesai; 3.056 quote punya ukuran top of book
+(`bid_size`/`ask_size`), 11.320 punya model nilai wajar. Semua trade: ask asli,
 fee Predict 2%, stake $10, hold sampai settle, satu trade per market per uji.
 
 1. **Imbalance top of book.** Regresi logistik outcome Up ~ logit(mid) +
-   imbalance (SE cluster per market): koef imbalance **+0,148 (SE 0,084,
-   z +1,77)**, koef logit(mid) +1,188 (SE 0,158). Koef positif sesuai arah
-   (bid lebih besar → Up), tapi belum 2 SE.
+   imbalance (SE cluster per market): koef imbalance **+0,152 (SE 0,070,
+   z +2,18)**, koef logit(mid) +1,067 (SE 0,115). Koef positif sesuai arah
+   (bid lebih besar → Up) dan sekarang > 2 SE.
 
    | Ambang \|imbalance\| | N | WR | ask | EV | SE |
    |---:|---:|---:|---:|---:|---:|
-   | 0,2 | 143 | 53,8% | 0,514 | -$0,01 | 0,78 |
-   | 0,3 | 143 | 54,5% | 0,515 | +$0,02 | 0,79 |
-   | 0,4 | 143 | 59,4% | 0,519 | +$0,98 | 0,79 |
-   | 0,5 | 143 | 60,1% | 0,524 | +$1,05 | 0,79 |
-   | 0,6 | 142 | 62,0% | 0,517 | +$1,52 | 0,79 |
-   | 0,7 | 141 | 63,1% | 0,512 | +$1,77 | 0,80 |
+   | 0,2 | 208 | 53,8% | 0,514 | +$0,20 | 0,67 |
+   | 0,3 | 208 | 54,8% | 0,517 | +$0,22 | 0,67 |
+   | 0,4 | 208 | 58,2% | 0,521 | +$0,84 | 0,66 |
+   | 0,5 | 208 | 58,7% | 0,521 | +$0,94 | 0,66 |
+   | 0,6 | 207 | 58,9% | 0,514 | +$1,05 | 0,68 |
+   | 0,7 | 206 | 59,2% | 0,507 | +$1,21 | 0,69 |
 
-   Belah dua waktu untuk ambang 0,6: paruh awal EV +$0,27 (SE 1,21), paruh
-   akhir EV +$2,77 (SE 1,07); sisi Up +$1,78 (SE 1,13), Down +$1,25 (SE 1,18).
-   Semua positif tapi tidak konsisten kuat dan baru ±2,2 SE: **kandidat lemah**,
-   bukan bukti. Perlu ratusan market lagi (`quotes.db` terus bertambah; ulangi
-   skrip ini).
+   Ambang 0,4-0,7 memberi EV positif +$0,84 s.d. +$1,21 tapi hanya ±1,3-1,8 SE
+   dan ambangnya dipilih setelah melihat data: **kandidat lemah**, bukan bukti.
+   Perlu ratusan market lagi (`quotes.db` terus bertambah; ulangi skrip ini).
 
 2. **Edge model per sisa waktu** (trade pertama per market dengan `p - ask` > 0):
-   sisa 240-301 dtk EV -$1,70 (SE 0,92); 180-240 dtk -$2,17 (SE 0,91);
-   120-180 dtk -$0,76 (SE 1,07); 60-120 dtk -$0,11 (SE 1,54); 0-60 dtk -$0,56
-   (SE 1,82). Semua negatif.
+   sisa 240-301 dtk N=206 EV -$1,27 (SE 0,77); 180-240 dtk N=206 -$1,47
+   (SE 0,73); 120-180 dtk N=206 -$0,75 (SE 0,98); 60-120 dtk N=203 +$0,46
+   (SE 1,37); 0-60 dtk N=176 -$0,26 (SE 1,40). Hanya bucket 60-120 dtk yang
+   positif dan tidak signifikan (±0,3 SE); sisanya negatif.
 
 3. **Fade awal window** (60 dtk pertama, beli lawan saat |mid - model| > ambang):
-   > 0,05 N=109 EV -$2,24 (SE 0,97); > 0,08 N=62 EV -$1,44 (SE 1,35);
-   > 0,10 N=37 EV -$0,84 (SE 1,74); > 0,15 N=10 EV +$0,19 (SE 3,58). Tidak ada.
+   > 0,05 N=177 EV -$0,79 (SE 0,85); > 0,08 N=108 EV -$0,34 (SE 1,13);
+   > 0,10 N=68 EV -$1,64 (SE 1,30); > 0,15 N=22 EV +$0,13 (SE 2,63). Tidak ada.
 
 4. **Reversal mid jangka pendek** (beli lawan saat mid bergerak ≥ ambang dalam
-   15/30/60 dtk): 12 kombinasi, EV -$0,51 s.d. -$2,04 (SE ±1,0). Tidak ada.
+   15/30/60 dtk): 12 kombinasi, EV -$0,84 s.d. +$0,53 (SE 0,85-1,01). Tidak ada.
 
 Perintah: `.venv-research/bin/python -I research/quotes_signals.py`
 (output lengkap di `data/research/quotes_signals_out.txt`).
