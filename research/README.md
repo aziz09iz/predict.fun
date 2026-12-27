@@ -162,15 +162,15 @@ dari sampel trade saja, dan mencakup harga yang tidak pernah dibeli bot.
   Evaluasi: setelah >= 200 trade, jalankan ulang skrip ini (akun baru terbaca
   otomatis sebagai keluarga `pola`); pertahankan kalau EV > 0 dengan >= 2 SE.
 
-**Status OOS 27-12 06:30 WIB** (bagian "Ledger per akun" di output skrip):
+**Status OOS 27-12 07:05 WIB** (bagian "Ledger per akun" di output skrip):
 
 | Kelompok | N | WR | Odds rata2 | WR impas | EV/trade | SE | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 5 akun pola 60-75c | 73 | 52,1% | 0,665 | 66,5% | -$2,28 | 0,89 | -$166,40 |
-| 3 akun pola 45-60c (periode sama) | 34 | 64,7% | 0,542 | 54,2% | +$1,63 | 1,53 | +$55,44 |
+| 5 akun pola 60-75c | 76 | 53,9% | 0,666 | 66,6% | -$2,01 | 0,87 | -$152,95 |
+| 3 akun pola 45-60c (periode sama) | 36 | 63,9% | 0,541 | 54,1% | +$1,45 | 1,49 | +$52,33 |
 
 Belum 200 trade, jadi belum diputuskan; sejauh ini akun 60-75c negatif
-(sekitar -2,6 SE), sejalan dengan uji 6 bulan candle di bawah.
+(sekitar -2,3 SE), sejalan dengan uji 6 bulan candle di bawah.
 
 Dengan data OOS masuk, kelompok pola 0,60-0,75 sekarang N=617 dari 437 market:
 WR di atas impas +3,9 poin (SE 1,8), EV +$0,61 (SE klaster $0,32) - turun dari
@@ -490,6 +490,47 @@ hampir tidak menambah informasi di atas random walk.
 Perintah: `.venv-research/bin/python -I research/pattern_price_check.py`
 (output lengkap di `data/research/pattern_price_check_out.txt`).
 
+### 13. Sinyal microstructure `quotes.db` (`quotes_signals.py`)
+
+Data: 7.740 quote dari 143 market selesai; 2.098 quote punya ukuran top of book
+(`bid_size`/`ask_size`), 7.204 punya model nilai wajar. Semua trade: ask asli,
+fee Predict 2%, stake $10, hold sampai settle, satu trade per market per uji.
+
+1. **Imbalance top of book.** Regresi logistik outcome Up ~ logit(mid) +
+   imbalance (SE cluster per market): koef imbalance **+0,148 (SE 0,084,
+   z +1,77)**, koef logit(mid) +1,188 (SE 0,158). Koef positif sesuai arah
+   (bid lebih besar → Up), tapi belum 2 SE.
+
+   | Ambang \|imbalance\| | N | WR | ask | EV | SE |
+   |---:|---:|---:|---:|---:|---:|
+   | 0,2 | 143 | 53,8% | 0,514 | -$0,01 | 0,78 |
+   | 0,3 | 143 | 54,5% | 0,515 | +$0,02 | 0,79 |
+   | 0,4 | 143 | 59,4% | 0,519 | +$0,98 | 0,79 |
+   | 0,5 | 143 | 60,1% | 0,524 | +$1,05 | 0,79 |
+   | 0,6 | 142 | 62,0% | 0,517 | +$1,52 | 0,79 |
+   | 0,7 | 141 | 63,1% | 0,512 | +$1,77 | 0,80 |
+
+   Belah dua waktu untuk ambang 0,6: paruh awal EV +$0,27 (SE 1,21), paruh
+   akhir EV +$2,77 (SE 1,07); sisi Up +$1,78 (SE 1,13), Down +$1,25 (SE 1,18).
+   Semua positif tapi tidak konsisten kuat dan baru ±2,2 SE: **kandidat lemah**,
+   bukan bukti. Perlu ratusan market lagi (`quotes.db` terus bertambah; ulangi
+   skrip ini).
+
+2. **Edge model per sisa waktu** (trade pertama per market dengan `p - ask` > 0):
+   sisa 240-301 dtk EV -$1,70 (SE 0,92); 180-240 dtk -$2,17 (SE 0,91);
+   120-180 dtk -$0,76 (SE 1,07); 60-120 dtk -$0,11 (SE 1,54); 0-60 dtk -$0,56
+   (SE 1,82). Semua negatif.
+
+3. **Fade awal window** (60 dtk pertama, beli lawan saat |mid - model| > ambang):
+   > 0,05 N=109 EV -$2,24 (SE 0,97); > 0,08 N=62 EV -$1,44 (SE 1,35);
+   > 0,10 N=37 EV -$0,84 (SE 1,74); > 0,15 N=10 EV +$0,19 (SE 3,58). Tidak ada.
+
+4. **Reversal mid jangka pendek** (beli lawan saat mid bergerak ≥ ambang dalam
+   15/30/60 dtk): 12 kombinasi, EV -$0,51 s.d. -$2,04 (SE ±1,0). Tidak ada.
+
+Perintah: `.venv-research/bin/python -I research/quotes_signals.py`
+(output lengkap di `data/research/quotes_signals_out.txt`).
+
 ## Skrip
 
 | Skrip | Fungsi |
@@ -513,3 +554,4 @@ Perintah: `.venv-research/bin/python -I research/pattern_price_check.py`
 | `cross_timeframe.py` | Konsistensi harga BTC 5m vs 15m, lead-lag, trade uji |
 | `quotes_ev.py` | EV tick-level `quotes.db`: kalibrasi, favorit akhir window, edge model |
 | `pattern_price_check.py` | Pola candle vs harga pasar nyata (`market_cache.json`), cermin/fade |
+| `quotes_signals.py` | Microstructure `quotes.db`: imbalance top of book, edge model per waktu, fade awal, reversal |

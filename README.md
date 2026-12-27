@@ -156,15 +156,15 @@ data log. Jadi angka +$0.86 kemungkinan fluktuasi sampel 4 hari; harapan akun
 uji sekitar impas. Kelima akun `60-75c` tetap mengujinya ke depan dengan nama
 sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 2 SE.
 
-**Status uji 27-12-2026 06:30 WIB** (ask asli + fee + depth, settle resmi):
+**Status uji 27-12-2026 07:05 WIB** (ask asli + fee + depth, settle resmi):
 
 | Kelompok | N | WR | Odds rata2 | WR impas | EV/trade | SE | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 5 akun pola `60-75c` | 73 | 52.1% | 0.665 | 66.5% | **-$2.28** | 0.89 | -$166.40 |
-| 3 akun pola `45-60c` (periode sama) | 34 | 64.7% | 0.542 | 54.2% | +$1.63 | 1.53 | +$55.44 |
+| 5 akun pola `60-75c` | 76 | 53.9% | 0.666 | 66.6% | **-$2.01** | 0.87 | -$152.95 |
+| 3 akun pola `45-60c` (periode sama) | 36 | 63.9% | 0.541 | 54.1% | +$1.45 | 1.49 | +$52.33 |
 
 Belum 200 trade, jadi belum diputuskan; sejauh ini akun `60-75c` negatif
-(±-2.6 SE), sejalan dengan hasil uji 6 bulan candle. Dengan data baru, kelompok
+(±-2.3 SE), sejalan dengan hasil uji 6 bulan candle. Dengan data baru, kelompok
 pola 0,60-0,75 di log + ledger turun dari +5,6 poin / +$0,86 menjadi +3,9 poin
 (SE 1,8) / +$0,61 (SE klaster $0,32), N=617 dari 437 market.
 
@@ -252,6 +252,13 @@ Tiga uji tambahan, semuanya negatif (tidak ada niche baru):
   syarat pola EV +$0,00 (SE 0,28, N=578) - tambahan pola < 1 SE. Cermin/fade
   saat sinyal < 0,45: EV -$0,37 (SE 0,50, N=307). Hasil positif
   `skip_odds.py` tidak bereplikasi di harga pasar independen.
+- **Sinyal microstructure `quotes.db`** (`research/quotes_signals.py`): edge
+  model per sisa waktu, fade awal window, dan reversal mid 15/30/60 dtk
+  semuanya negatif. Satu-satunya positif: imbalance top of book (bid_size vs
+  ask_size) — koef logistik +0,148 (SE cluster 0,084, z +1,77); trade saat
+  \|imbalance\| > 0,6: N=142, WR 62,0%, ask 0,517, EV +$1,52 (SE 0,79).
+  Belum 2 SE dan hanya 2.098 quote punya ukuran top of book, jadi ini kandidat
+  lemah yang dipantau seiring `quotes.db` bertambah, bukan niche.
 
 Probe 6 jam lanjutan sedang berjalan (mulai 27-12 06:28 WIB: BNB 5m; 06:56
 WIB: ETH 15m + BNB 15m) untuk mengecek apakah seri 15m yang lebih tipis
