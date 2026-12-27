@@ -143,9 +143,17 @@ SE 1,30). Gabungan dengan probe pertama (141 trade, 146 market): WR 54,6%, ask
 +$2,28 (SE 1,24, N=76). Jadi tetap belum signifikan dan belum bukti; kesimpulan
 "tidak ada seri yang jelas lebih tidak efisien" tidak berubah.
 
-Probe lanjutan ETH 15m + BNB 15m (360 menit, mulai 06:56 WIB, file
-`data/research/series_probe_15m.csv`) dijalankan bersamaan dan dianalisis
-dengan `analyze_probe.py` setelah selesai.
+**Probe lanjutan ETH 15m + BNB 15m (360 menit, 27-12 06:56-12:56 WIB, 36.240
+tick, 25 market per seri):**
+
+| Seri | Market | Spread med | \|p-mid\| med | p90 | korel gerak | EV edge > 0,02 | EV edge > 0,04 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| eth-15m | 25 | 0,010 | 0,0230 | 0,062 | -0,051 | -$0,95 (WR 37,5%, N=24, SE 2,54) | -$0,23 (WR 45,5%, N=22, SE 2,53) |
+| bnb-15m | 25 | 0,030 | 0,0388 | 0,120 | +0,027 | +$0,07 (WR 50,0%, N=24, SE 2,18) | -$0,67 (WR 45,8%, N=24, SE 2,23) |
+
+Semua tidak signifikan (t -0,37 s.d. +0,03) dan tidak menunjukkan 15m yang lebih
+tipis kurang efisien; spread BNB 15m yang lebar (3 sen) juga tidak menghasilkan
+EV positif. Korelasi (p-mid) dengan gerak harga nol.
 
 ### 5. Sinyal yang dilewati: pola candle saat pasar setuju (`skip_odds.py`)
 
@@ -171,15 +179,16 @@ dari sampel trade saja, dan mencakup harga yang tidak pernah dibeli bot.
   Evaluasi: setelah >= 200 trade, jalankan ulang skrip ini (akun baru terbaca
   otomatis sebagai keluarga `pola`); pertahankan kalau EV > 0 dengan >= 2 SE.
 
-**Status OOS 27-12 07:05 WIB** (bagian "Ledger per akun" di output skrip):
+**Status OOS 27-12 12:33 WIB** (bagian "Ledger per akun" di output skrip):
 
 | Kelompok | N | WR | Odds rata2 | WR impas | EV/trade | SE | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 5 akun pola 60-75c | 76 | 53,9% | 0,666 | 66,6% | -$2,01 | 0,87 | -$152,95 |
-| 3 akun pola 45-60c (periode sama) | 36 | 63,9% | 0,541 | 54,1% | +$1,45 | 1,49 | +$52,33 |
+| 5 akun pola 60-75c | 110 | 60,0% | 0,676 | 67,6% | -$1,20 | 0,70 | -$132,30 |
+| 3 akun pola 45-60c (periode sama) | 53 | 62,3% | 0,537 | 53,7% | +$1,45 | 1,27 | +$76,76 |
 
-Belum 200 trade, jadi belum diputuskan; sejauh ini akun 60-75c negatif
-(sekitar -2,3 SE), sejalan dengan uji 6 bulan candle di bawah.
+Belum 200 trade, jadi belum diputuskan; sejauh ini akun 60-75c masih negatif
+(sekitar -1,7 SE) tetapi membaik dari -$2,01 pada 07:05 WIB, sejalan dengan
+uji 6 bulan candle di bawah.
 
 Dengan data OOS masuk, kelompok pola 0,60-0,75 sekarang N=617 dari 437 market:
 WR di atas impas +3,9 poin (SE 1,8), EV +$0,61 (SE klaster $0,32) - turun dari

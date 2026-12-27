@@ -156,17 +156,18 @@ data log. Jadi angka +$0.86 kemungkinan fluktuasi sampel 4 hari; harapan akun
 uji sekitar impas. Kelima akun `60-75c` tetap mengujinya ke depan dengan nama
 sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 2 SE.
 
-**Status uji 27-12-2026 07:05 WIB** (ask asli + fee + depth, settle resmi):
+**Status uji 27-12-2026 12:33 WIB** (ask asli + fee + depth, settle resmi):
 
 | Kelompok | N | WR | Odds rata2 | WR impas | EV/trade | SE | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 5 akun pola `60-75c` | 76 | 53.9% | 0.666 | 66.6% | **-$2.01** | 0.87 | -$152.95 |
-| 3 akun pola `45-60c` (periode sama) | 36 | 63.9% | 0.541 | 54.1% | +$1.45 | 1.49 | +$52.33 |
+| 5 akun pola `60-75c` | 110 | 60.0% | 0.676 | 67.6% | **-$1.20** | 0.70 | -$132.30 |
+| 3 akun pola `45-60c` (periode sama) | 53 | 62.3% | 0.537 | 53.7% | +$1.45 | 1.27 | +$76.76 |
 
-Belum 200 trade, jadi belum diputuskan; sejauh ini akun `60-75c` negatif
-(±-2.3 SE), sejalan dengan hasil uji 6 bulan candle. Dengan data baru, kelompok
-pola 0,60-0,75 di log + ledger turun dari +5,6 poin / +$0,86 menjadi +3,9 poin
-(SE 1,8) / +$0,61 (SE klaster $0,32), N=617 dari 437 market.
+Belum 200 trade, jadi belum diputuskan; sejauh ini akun `60-75c` masih negatif
+(±-1.7 SE) tetapi membaik dari -$2,01 pada 07:05 WIB, sejalan dengan hasil uji
+6 bulan candle. Angka kelompok pola 0,60-0,75 di log + ledger (N=617 dari 437
+market, dihitung 06:30 WIB) adalah +3,9 poin (SE 1,8) / +$0,61 (SE klaster
+$0,32).
 
 #### Kecepatan: order book tertinggal ±130 ms dari harga spot
 
@@ -195,8 +196,11 @@ Probe 6 jam (36.778 tick, 1 menit sekali) untuk BTC 5m, ETH 5m, BNB 5m, BTC
 | bnb-5m | 73 | 0.060 | +0.011 | +$2.02 (WR 58%) | +$2.05 (WR 58%) |
 
 BNB 5m satu-satunya positif, tapi hanya 1,2 SE dan harga BNB di model
-melompat-lompat karena grid top of book yang kasar; probe BNB 6 jam tambahan
-sedang berjalan. Korelasi nol di semua seri: pasar tidak tertinggal dari spot.
+melompat-lompat karena grid top of book yang kasar. Probe BNB 5m lanjutan 6 jam
+(73 market) memberi EV edge > 0,02 +$0,94 (SE 1,27); gabungan 141 trade EV
++$1,38 (SE 0,92, t 1,51) — belum signifikan. Probe ETH 15m dan BNB 15m (25
+market masing-masing) juga tidak menunjukkan inefisiensi (EV -$0,95 dan +$0,07,
+SE 2,18-2,54). Korelasi nol di semua seri: pasar tidak tertinggal dari spot.
 
 #### Pembalikan lompatan harga jangka pendek: tidak ada
 
@@ -260,10 +264,20 @@ Tiga uji tambahan, semuanya negatif (tidak ada niche baru):
   EV-nya masih < 2 SE dan ambangnya dipilih setelah melihat data, jadi ini
   kandidat lemah yang dipantau seiring `quotes.db` bertambah, bukan niche.
 
-Probe lanjutan 6 jam untuk BNB 5m sudah selesai (72 market, EV edge > 0,02
-+$0,94, SE 1,27; gabungan dengan probe pertama 141 trade EV +$1,38, SE 0,92,
-t 1,51): belum signifikan. Probe ETH 15m + BNB 15m mulai 27-12 06:56 WIB dan
-selesai ±12:56 WIB. Rincian lengkap: `research/README.md` bagian 4, 10-13.
+Probe lanjutan 6 jam juga sudah selesai:
+
+- **BNB 5m** (73 market, 27-12 06:25-12:25 WIB): EV edge > 0,02 +$0,94 (SE
+  1,27, WR 53%); edge > 0,04 +$0,01 (SE 1,30). Gabungan dengan probe pertama
+  (141 trade) EV +$1,38 (SE 0,92, t 1,51), tidak konsisten antar paruh waktu
+  (+$2,54 vs +$0,24) dan antar sisi (Up +$0,33 vs Down +$2,28): belum
+  signifikan, belum bukti.
+- **ETH 15m** (25 market): EV edge > 0,02 -$0,95 (SE 2,54, WR 37,5%); edge >
+  0,04 -$0,23 (SE 2,53).
+- **BNB 15m** (25 market): EV edge > 0,02 +$0,07 (SE 2,18, WR 50,0%); edge >
+  0,04 -$0,67 (SE 2,23).
+
+Kesimpulan seri lain tetap: tidak ada yang jelas lebih tidak efisien. Rincian
+lengkap: `research/README.md` bagian 4, 10-13.
 
 #### Evaluasi paper 93 jam (22-12-2026 21:26 → 26-12-2026 18:27 WIB)
 
