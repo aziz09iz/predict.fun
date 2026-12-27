@@ -231,6 +231,32 @@ akhir window. Probe WebSocket 15 menit (4 window, 2.663 titik,
 
 Rincian: `research/README.md` bagian 9.
 
+#### Riset lanjutan 27-12-2026: lintas timeframe, quote tick-level, pola vs harga pasar
+
+Tiga uji tambahan, semuanya negatif (tidak ada niche baru):
+
+- **BTC 5m vs 15m** (`research/cross_timeframe.py`, 8.598 tick berpasangan,
+  25 window 15m): selisih log-harga 5m vs 15m median -0,04 bps, sd 2,66 bps,
+  \|selisih\| > 5 bps hanya 5,4%. Korelasi perubahan mid 1 detik puncak di lag
+  0 (+0,336; lag ±1 sekitar ±0,06): update bersamaan, tidak ada yang
+  tertinggal. Trade uji target 15m EV -$1,19 s.d. -$2,67; target 5m EV +$0,52
+  (SE 1,60) / +$6,01 (SE 3,63, N=31) / -$0,17 (N=5): tidak signifikan.
+- **Quote tick-level `data/quotes.db`** (`research/quotes_ev.py`, 7.650 quote
+  dari 140 market selesai): pasar terkalibrasi dalam ±5 poin di semua
+  kelompok mid. Beli favorit di akhir window (sisa < 60/120 dtk, harga ≥ 0,80
+  / 0,90) EV -$0,01 s.d. -$0,78. Trade model nilai wajar (`p - ask` > 0 /
+  0,02 / 0,04 / 0,06) EV -$1,17 s.d. -$2,20. Semua negatif.
+- **Pola candle vs harga pasar nyata** (`research/pattern_price_check.py`,
+  `data/market_cache.json`, 1.628 sinyal dengan harga di waktu sinyal): band
+  0,60-0,75 EV +$0,34 (SE klaster 0,48, N=316) sedangkan baseline tanpa
+  syarat pola EV +$0,00 (SE 0,28, N=578) - tambahan pola < 1 SE. Cermin/fade
+  saat sinyal < 0,45: EV -$0,37 (SE 0,50, N=307). Hasil positif
+  `skip_odds.py` tidak bereplikasi di harga pasar independen.
+
+Probe 6 jam lanjutan sedang berjalan (mulai 27-12 06:28 WIB: BNB 5m; 06:56
+WIB: ETH 15m + BNB 15m) untuk mengecek apakah seri 15m yang lebih tipis
+kurang efisien. Rincian lengkap: `research/README.md` bagian 10-12.
+
 #### Evaluasi paper 93 jam (22-12-2026 21:26 → 26-12-2026 18:27 WIB)
 
 Ask asli + depth + latensi 0.5s + fee Predict, semua settle resmi
@@ -315,13 +341,14 @@ model tidak setuju dengan harga ask melebihi fee. Rinciannya di
   berbalik ±6 bps melawan arah trade setelah candle tutup. Ini juga sebabnya backtest berbasis candle terlihat terlalu bagus.
 
 Kesimpulan: untuk BTC 5m pada kecepatan bot sekarang belum ada strategi model
-yang terbukti +EV, jadi tidak ada yang dideploy. Perekam quote terus
-mengumpulkan data tiap tick untuk menguji mispricing (+-500 market / 2 hari).
-Seri lain di Predict (ETH 5m, BNB 5m, BTC 15m) diuji dengan probe 6 jam:
-tidak ada yang jelas lebih tidak efisien (lihat bagian "Seri lain di Predict"
-di atas; BNB 5m +$2,02 masih 1,2 SE). Uji lag, pembalikan lompatan, dan
-Predict vs Polymarket juga tidak menemukan niche yang bisa diambil; rincian di
-`research/README.md` bagian 4, 7, 8, 9.
+yang terbukti +EV, jadi tidak ada yang dideploy. Perekam quote sudah menguji
+7.650 quote dari 140 market selesai: kalibrasi pasar baik dan EV trade model
+negatif (-$1,17 s.d. -$2,20). Seri lain di Predict (ETH 5m, BNB 5m, BTC 15m)
+diuji dengan probe 6 jam: tidak ada yang jelas lebih tidak efisien (lihat
+bagian "Seri lain di Predict" di atas; BNB 5m +$2,02 masih 1,2 SE). Uji lag,
+pembalikan lompatan, Predict vs Polymarket, lintas timeframe 5m-15m, dan pola
+vs harga pasar juga tidak menemukan niche yang bisa diambil; rincian di
+`research/README.md` bagian 4, 7-12.
 
 #### Riset pola candle (backtest 336 jam - tidak tervalidasi)
 

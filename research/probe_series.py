@@ -30,6 +30,8 @@ SERIES = {
     "eth-5m": ("eth-updown-5m", 300, "ETHUSDT"),
     "bnb-5m": ("bnb-updown-5m", 300, "BNBUSDT"),
     "btc-15m": ("btc-updown-15m", 900, "BTCUSDT"),
+    "eth-15m": ("eth-updown-15m", 900, "ETHUSDT"),
+    "bnb-15m": ("bnb-updown-15m", 900, "BNBUSDT"),
 }
 if len(sys.argv) > 3:  # hanya seri tertentu, mis. "bnb-5m"
     SERIES = {k: v for k, v in SERIES.items() if k in sys.argv[3].split(",")}

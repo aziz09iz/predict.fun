@@ -105,9 +105,9 @@ daripada kenyataannya.
 
 - **Mispricing tick-level di BTC 5m**: apakah quote pasar tertinggal dari harga
   spot pada tingkat yang bisa dikalahkan. Perekam quote menyimpan top of book +
-  harga BTC tiap tick ke `data/quotes.db`; setelah +-500 market (+-2 hari)
-  bagian 2 `fv_quotes.py` memberi EV nyata dari trade yang dipicu
-  (model - harga) > ambang.
+  harga BTC tiap tick ke `data/quotes.db`. Uji pada 139 market selesai (bagian
+  11): pasar terkalibrasi dan edge model negatif. Data terus bertambah; ulangi
+  `quotes_ev.py` setelah ratusan market.
 - **Seri lain di Predict** (ETH 5m, BNB 5m, BTC 15m): market yang lebih tipis
   mungkin kurang efisien. `probe_series.py` mengamatinya dan
   `analyze_probe.py` menganalisisnya. Pengamatan awal (menitan, 1-2 market per
@@ -129,9 +129,14 @@ daripada kenyataannya.
 
 Tidak ada seri yang jelas lebih tidak efisien. Satu-satunya positif, BNB 5m
 (+$2,02/trade, N=73), masih 1,2 SE dan datang dari model yang melompat-lompat
-karena grid harga BNB yang kasar, jadi belum bukti; probe BNB 6 jam tambahan
-sedang berjalan. Korelasi (p-mid) dengan pergerakan harga nol di semua seri:
-pasar tidak tertinggal dari spot di seri mana pun.
+karena grid harga BNB yang kasar, jadi belum bukti. Korelasi (p-mid) dengan
+pergerakan harga nol di semua seri: pasar tidak tertinggal dari spot di seri
+mana pun.
+
+Probe lanjutan (360 menit, mulai 27-12-2026): BNB 5m mulai 06:28 WIB ke
+`data/research/series_probe_bnb.csv`, ETH 15m + BNB 15m mulai 06:56 WIB ke
+`data/research/series_probe_15m.csv` (tanpa BTC 5m karena BTC 5m diukur
+terpisah). Hasil dianalisis oleh `analyze_probe.py` setelah selesai.
 
 ### 5. Sinyal yang dilewati: pola candle saat pasar setuju (`skip_odds.py`)
 
@@ -327,6 +332,164 @@ kontrak (harga titik vs TWAP 60 detik), bukan peluang. Cross-venue trading juga
 butuh modal di dua venue (USDC Polygon dan USDT BNB Chain), kontraknya tidak
 identik, dan fee taker kedua venue lebih besar dari EV pasangannya.
 
+### 10. Lintas timeframe BTC 5m vs 15m: update bersamaan, tidak ada lag (`cross_timeframe.py`)
+
+Kedua market memakai definisi yang sama (harga BTC di akhir window > harga di
+awal window), jadi pada detik yang sama harga 5m dan 15m harus konsisten:
+
+```
+z = Phi^-1(mid),  sisa waktu m = (akhir - t) / 60 menit
+L5  = z5 * sigma * sqrt(m5) + ln(start_5m / start_15m)
+L15 = z15 * sigma * sqrt(m15)
+D   = L15 - L5   (basis poin)
+```
+
+Kalau salah satu market tertinggal dari spot, `D` besar dan membeli sisi yang
+lebih murah di market yang tertinggal seharusnya untung. Data: 9.259 tick 15m
+dan 9.249 tick 5m (`data/research/series_probe.csv`), 8.598 tick berpasangan
+dalam ±2 detik (25 window 15m, 72 window 5m).
+
+| Ukuran | Hasil |
+|---|---:|
+| D rata-rata / median | -0,27 / -0,04 bps |
+| D sd · p5 · p95 | 2,66 · -3,5 · +3,2 bps |
+| \|D\| > 5 bps · > 10 bps | 5,4% · 1,7% |
+| residual ke spot: sd 15m · 5m · korelasi | 4,13 · 2,56 · 0,782 |
+| D sd per sepertiga window (5m ke-1/2/3) | 1,62 · 3,61 · 2,23 bps |
+| lead-lag perubahan mid 1 dtk lag -1/0/+1 | +0,077 · **+0,336** · +0,056 |
+
+Puncak korelasi di lag 0: keduanya bergerak bersamaan, tidak ada yang
+tertinggal satu detik pun. Trade uji (satu trade per market+sisi, stake $10,
+fee Predict, SE bootstrap per market):
+
+| Target | Ambang | N | WR | EV | SE |
+|---|---:|---:|---:|---:|---:|
+| 15m | 2 bps | 27 | 55,6% | -$2,12 | 1,14 |
+| 15m | 3 bps | 17 | 58,8% | -$1,92 | 1,61 |
+| 15m | 5 bps | 8 | 62,5% | -$1,19 | 2,78 |
+| 15m | 8 bps | 7 | 57,1% | -$2,67 | 2,81 |
+| 5m | 2 bps | 67 | 47,8% | +$0,52 | 1,60 |
+| 5m | 3 bps | 31 | 61,3% | +$6,01 | 3,63 |
+| 5m | 5 bps | 5 | 40,0% | -$0,17 | 5,39 |
+| 5m | 8 bps | 1 | 100,0% | +$16,12 | 0,00 |
+
+Tidak ada ambang yang positif signifikan; 5m ambang 8 bps hanya 1 trade (tidak
+bermakna). Selisih harga antar timeframe bukan peluang.
+
+Perintah: `.venv-research/bin/python -I research/cross_timeframe.py`
+(output lengkap di `data/research/cross_timeframe_out.txt`).
+
+### 11. EV tick-level dari quote asli (`quotes_ev.py`)
+
+`data/quotes.db` menyimpan top of book Up (`yes_bid`/`yes_ask`) + harga BTC
+tiap ±5 detik. Hasil per 27-12-2026 06:59 WIB: 7.650 quote dari 140 market
+selesai (26-12 19:20 s.d. 27-12 06:59 WIB), 54,6 quote per market, spread
+median 0,010. Harga ask asli: Up = `yes_ask`, Down = `1 - yes_bid`; fee
+Predict 2% × min(p, 1-p); stake $10.
+
+1. **Kalibrasi pasar** (semua tick, mid Up vs WR Up):
+
+   | Mid Up | N | mid | WR Up | selisih |
+   |---|---:|---:|---:|---:|
+   | 0,00-0,10 | 616 | 0,046 | 2,4% | -2,2 ±0,6 |
+   | 0,10-0,20 | 429 | 0,152 | 14,9% | -0,3 ±1,7 |
+   | 0,20-0,30 | 626 | 0,253 | 26,5% | +1,2 ±1,8 |
+   | 0,30-0,40 | 924 | 0,354 | 34,8% | -0,6 ±1,6 |
+   | 0,40-0,50 | 1.149 | 0,454 | 41,3% | -4,1 ±1,5 |
+   | 0,50-0,60 | 1.026 | 0,546 | 58,8% | +4,1 ±1,5 |
+   | 0,60-0,70 | 815 | 0,652 | 70,2% | +5,0 ±1,6 |
+   | 0,70-0,80 | 719 | 0,748 | 79,8% | +5,0 ±1,5 |
+   | 0,80-0,90 | 554 | 0,850 | 87,4% | +2,3 ±1,4 |
+   | 0,90-1,00 | 792 | 0,950 | 94,9% | -0,1 ±0,8 |
+
+   Gambaran 140 market: pasar berada dalam ±5 poin dari mid, dan selisih itu
+   berayun naik-turun antar kelompok harga (bukan edge yang konsisten). SE di
+   kolom atas adalah SE per tick; tick dalam market yang sama berkorelasi, jadi
+   SE asli lebih besar.
+
+2. **Beli favorit di akhir window** (satu trade per market+sisi):
+
+   | Aturan | Sisi | N | WR | ask | EV | SE |
+   |---|---|---:|---:|---:|---:|---:|
+   | sisa < 60 dtk, harga ≥ 0,90 | Up | 61 | 93,4% | 0,944 | -$0,12 | 0,33 |
+   | sisa < 60 dtk, harga ≥ 0,90 | Down | 59 | 89,8% | 0,941 | -$0,46 | 0,42 |
+   | sisa < 120 dtk, harga ≥ 0,80 | Up | 80 | 87,5% | 0,874 | -$0,01 | 0,45 |
+   | sisa < 120 dtk, harga ≥ 0,80 | Down | 78 | 80,8% | 0,873 | -$0,78 | 0,53 |
+   | sisa < 120 dtk, harga ≥ 0,90 | Up | 72 | 93,1% | 0,932 | -$0,02 | 0,33 |
+   | sisa < 120 dtk, harga ≥ 0,90 | Down | 68 | 88,2% | 0,932 | -$0,55 | 0,42 |
+
+   Semua negatif atau nol: membeli favorit di menit terakhir tidak memberi EV.
+
+3. **Model nilai wajar** (tick pertama per market dengan `p - ask` > ambang,
+   p = Phi(ln(BTC/open) / (sigma_ewma10 × akar sisa menit))):
+
+   | Ambang | N | WR | ask | EV | SE |
+   |---:|---:|---:|---:|---:|---:|
+   | 0,00 | 132 | 39,4% | 0,458 | -$1,70 | 0,92 |
+   | 0,02 | 132 | 42,4% | 0,462 | -$1,17 | 0,95 |
+   | 0,04 | 131 | 39,7% | 0,477 | -$2,20 | 0,92 |
+   | 0,06 | 129 | 39,5% | 0,468 | -$2,20 | 0,94 |
+
+   Semua negatif: model EWMA 10 menit tidak menemukan mispricing yang bisa
+   diambil setelah spread dan fee.
+
+Perintah: `.venv-research/bin/python -I research/quotes_ev.py`
+(output lengkap di `data/research/quotes_ev_out.txt`).
+
+### 12. Pola candle vs harga pasar nyata (`pattern_price_check.py`)
+
+Untuk menjawab apakah band 0,60-0,75 dari `skip_odds.py` bertahan saat harga
+diambil dari cache timeseries (`data/market_cache.json`, 4.040 market 15-26
+Des): 5 pola bot dideteksi pada candle ke-1/ke-2, harga mid token Up diambil
+pada waktu sinyal (`c.ts + 60`, saat candle tutup), ask = mid + 0,005 (spread
+1 sen), fee Predict, stake $10, SE bootstrap per market.
+
+1.628 sinyal punya harga di waktu sinyal (1.320 market, satu market satu
+sinyal per baris; analisis per band):
+
+| Harga mid sisi sinyal | N | ask | WR | EV | SE klaster |
+|---|---:|---:|---:|---:|---:|
+| 0,00-0,30 | 253 | 0,164 | 16,2% | -$1,86 | 1,49 |
+| 0,30-0,45 | 216 | 0,378 | 36,6% | -$0,68 | 0,99 |
+| 0,45-0,55 | 180 | 0,504 | 53,9% | +$0,52 | 0,85 |
+| 0,55-0,60 | 125 | 0,576 | 63,2% | +$0,82 | 0,92 |
+| 0,60-0,65 | 97 | 0,625 | 68,0% | +$0,76 | 0,90 |
+| 0,65-0,70 | 110 | 0,675 | 68,2% | -$0,03 | 0,81 |
+| 0,70-0,75 | 109 | 0,723 | 75,2% | +$0,33 | 0,75 |
+| 0,75-0,85 | 204 | 0,799 | 75,5% | -$0,61 | 0,49 |
+| 0,85-1,01 | 313 | 0,922 | 91,7% | -$0,06 | 0,19 |
+
+Band 0,60-0,75: N=316, ask 0,676, WR 70,6%, **EV +$0,34 (SE klaster $0,48)**.
+Pembanding tanpa syarat pola (beli Up saat mid Up 0,60-0,75): N=578, ask 0,677,
+WR 68,5%, **EV +$0,00 (SE $0,28)**. Tambahan pola hanya +0,34 dengan SE 0,48
+(< 1 SE) - pola tidak membawa edge di atas baseline.
+
+Rincian di band 0,60-0,75:
+
+| Potongan | N | WR | EV | SE |
+|---|---:|---:|---:|---:|
+| candle ke-1 | 200 | 69,5% | +$0,24 | 0,62 |
+| candle ke-2 | 116 | 72,4% | +$0,51 | 0,73 |
+| sebelum 22 Des 2026 | 295 | 71,2% | +$0,43 | 0,48 |
+| 22 Des 2026 ke atas | 21 | 61,9% | -$0,93 | 2,17 |
+| engulfing-bull | 96 | 67,7% | -$0,07 | 0,70 |
+| marubozu-bear | 45 | 73,3% | +$0,52 | 0,97 |
+| marubozu-bull | 66 | 68,2% | -$0,11 | 0,85 |
+| tweezer-top | 54 | 72,2% | +$0,84 | 0,95 |
+| tweezer-bottom | 55 | 74,5% | +$0,96 | 0,88 |
+
+Cermin (beli sisi lawan saat harga sisi sinyal < 0,45, harga lawan =
+1 - mid + 0,005): sinyal 0,20-0,45 N=307, WR 65,1%, EV -$0,37 (SE 0,50);
+sinyal Up N=187 EV -$0,22 (SE 0,63); sinyal Down N=120 EV -$0,60 (SE 0,75).
+Jadi membalik pola juga tidak memberi edge.
+
+Kesimpulan: hasil positif di `skip_odds.py` (in-sample) tidak muncul di harga
+pasar cache yang independen. Sejalan dengan `pattern_edge.py`: pola candle
+hampir tidak menambah informasi di atas random walk.
+
+Perintah: `.venv-research/bin/python -I research/pattern_price_check.py`
+(output lengkap di `data/research/pattern_price_check_out.txt`).
+
 ## Skrip
 
 | Skrip | Fungsi |
@@ -337,7 +500,7 @@ identik, dan fee taker kedua venue lebih besar dari EV pasangannya.
 | `fv_model.py` | Bandingkan random walk, logistik, gradient boosting |
 | `fv_checks.py` | Label resmi vs candle, model dengan harga live saat entry, filter edge |
 | `fv_quotes.py` | Model vs ask nyata: ledger paper + rekaman quote |
-| `probe_series.py` | Observasi seri Up/Down lain (BTC/ETH/BNB 5m, BTC 15m) |
+| `probe_series.py` | Observasi seri Up/Down lain (BTC/ETH/BNB 5m dan 15m) |
 | `analyze_probe.py` | Analisis hasil probe per seri |
 | `skip_odds.py` | Sinyal dilewati + trade ledger: WR dan EV per kelompok ask asli |
 | `pattern_edge.py` | Pola vs random walk pada 6 bulan candle (tanpa harga pasar) |
@@ -347,3 +510,6 @@ identik, dan fee taker kedua venue lebih besar dari EV pasangannya.
 | `jump_reversal.py` | Apakah lompatan harga jangka pendek berbalik? |
 | `probe_venues.py` | WebSocket Predict + Polymarket + Binance untuk window 5m yang sama |
 | `analyze_venues.py` | Selisih harga dua venue, kontrak titik vs TWAP, lead-lag, pasangan |
+| `cross_timeframe.py` | Konsistensi harga BTC 5m vs 15m, lead-lag, trade uji |
+| `quotes_ev.py` | EV tick-level `quotes.db`: kalibrasi, favorit akhir window, edge model |
+| `pattern_price_check.py` | Pola candle vs harga pasar nyata (`market_cache.json`), cermin/fade |
