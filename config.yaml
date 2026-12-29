@@ -29,95 +29,37 @@ quotes:
   levels: 5           # jumlah level order book yang disimpan (0 = hanya top of book)
 
 # Satu akun paper per strategi.
+#
+# Catatan: jendela entry diukur dari waktu open candle sinyal, jadi entry
+# aktual terjadi ~120-210s setelah market 5 menit dibuka.
+#
+# Keputusan 29-12-2026 (research/win_loss.py; 782 trade dari 8 strategi aktif,
+# 1.854 posisi resolved, ask asli + fee + depth, settle resmi):
+# - Band 60-75c (5 pola) RUGI SIGNIFIKAN: N=352, WR 61.4% vs BE 68.3%,
+#   EV -$1.03 (SE 0.44, t -2.34), total -$361.90, PF 0.74. Kelima pola negatif
+#   → kelima akun 60-75c DIHAPUS.
+# - Band 45-60c total impas: N=430, WR 54.4%, BE 54.2%, EV -$0.00 (SE 0.45).
+#   Per pola:
+#     engulfing-bull  N=172 WR 50.6% EV -$0.82 (t -1.12); sesudah 26-12 -$2.32
+#                      → DIHAPUS.
+#     tweezer-top     N=162 WR 54.9% EV +$0.22 (t +0.29); sesudah 26-12 -$0.14
+#                      → DIHAPUS.
+#     marubozu-bear   N=96  WR 60.4% BE 54.8% EV +$1.10 (SE 0.96, t +1.14),
+#                      total +$105.40, PF 1.27; positif sebelum 26-12 (+$1.17,
+#                      SE 1.30) dan sesudahnya (+$1.02, SE 1.37) → SATU-SATUNYA
+#                      yang DIPERTAHANKAN.
+# Kandidat peluang tinggi lain (lebar BB 0,30-0,50%: N=228 EV +$0.67 SE 0.63;
+# odds 0,55-0,60: N=165 EV +$0.66 SE 0.68; candle ke-1; jam 00-06 WIB) semuanya
+# belum mencapai 1,2 SE → BELUM dipakai sebagai filter, wajib diuji
+# out-of-sample dulu. Ledger sudah menyimpan bb_upper/bb_lower/bb_mid sehingga
+# evaluasi ini bisa dilakukan tanpa ubah kode. Lihat research/README.md bagian 14.
 strategies:
-  # Catatan: jendela entry diukur dari waktu open candle sinyal, jadi entry
-  # aktual terjadi ~120-210s setelah market 5 menit dibuka.
-  #
-  # Evaluasi paper 93 jam (22-12 21:26 -> 26-12 18:27 WIB, ask asli + depth +
-  # fee, semua settle resmi). Tiga pola ini plus, tapi belum signifikan
-  # (breakeven WR ~53-55% pada odds 0.52-0.54):
-  #   engulfing-bull  N=91  WR 57.1% PF 1.11  +$44.29
-  #   marubozu-bear   N=47  WR 61.7% PF 1.34  +$61.60
-  #   tweezer-top     N=97  WR 55.7% PF 1.09  +$38.89
-  # Dihapus 26-12-2026 karena rugi pada periode yang sama:
-  #   RSI14 down 30-45  N=160 WR 46.9% PF 0.76  -$209.38
-  #   tweezer-bottom    N=78  WR 51.3% PF 0.92  -$29.94
-  #   marubozu-bull     N=46  WR 52.2% PF 0.94  -$12.70
-  #   Up 45-60c         WR 45.6% PF 0.73 (off sejak 22-12)
-  # Backtest timeseries Predict (PF 1.5-2.0) tidak terbukti: "chance" bukan ask
-  # order book (2-3 titik per market, bisa 60 detik basi). Lihat README.
-  - name: Pola engulfing-bull · 45-60c
-    mode: candle-pattern
-    pattern: engulfing-bull
-    max_price: 0.60
-    min_price: 0.45
-    entry_min_seconds: 60   # jendela entry candle 60-150s (entry aktual 120-210s)
-    entry_max_seconds: 150
-    enabled: true
   - name: Pola marubozu-bear · 45-60c
     mode: candle-pattern
     pattern: marubozu-bear
     max_price: 0.60
     min_price: 0.45
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: true
-  - name: Pola tweezer-top · 45-60c
-    mode: candle-pattern
-    pattern: tweezer-top
-    max_price: 0.60
-    min_price: 0.45
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: true
-
-  # -- Uji out-of-sample (26-12-2026): pola yang DISSETUJUI pasar -----------------
-  # Dari log sinyal yang dilewati (ask asli di tick pertama sinyal, 22-26 Des,
-  # research/skip_odds.py): saat ask sisi sinyal 0,60-0,75, sisi itu menang
-  # +5,6 poin di atas titik impas (N=542 dari 403 market, SE klaster 1,9 poin;
-  # EV +$0,86 per trade $10), positif di kelima pola dan di kedua belahan waktu.
-  # Di band 0,45-0,60 dan >= 0,75 pola yang sama tidak menunjukkan itu.
-  # Ini masih bukti di dalam sampel: akun berikut mengujinya ke depan dengan
-  # nama sendiri agar historisnya bersih. Putuskan setelah >= 200 trade:
-  # pertahankan kalau EV > 0 dengan >= 2 SE, jika tidak dinonaktifkan.
-  - name: Pola engulfing-bull · 60-75c
-    mode: candle-pattern
-    pattern: engulfing-bull
-    max_price: 0.75
-    min_price: 0.60
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: true
-  - name: Pola marubozu-bear · 60-75c
-    mode: candle-pattern
-    pattern: marubozu-bear
-    max_price: 0.75
-    min_price: 0.60
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: true
-  - name: Pola marubozu-bull · 60-75c
-    mode: candle-pattern
-    pattern: marubozu-bull
-    max_price: 0.75
-    min_price: 0.60
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: true
-  - name: Pola tweezer-top · 60-75c
-    mode: candle-pattern
-    pattern: tweezer-top
-    max_price: 0.75
-    min_price: 0.60
-    entry_min_seconds: 60
-    entry_max_seconds: 150
-    enabled: true
-  - name: Pola tweezer-bottom · 60-75c
-    mode: candle-pattern
-    pattern: tweezer-bottom
-    max_price: 0.75
-    min_price: 0.60
-    entry_min_seconds: 60
+    entry_min_seconds: 60   # jendela entry candle 60-150s (entry aktual 120-210s)
     entry_max_seconds: 150
     enabled: true
 

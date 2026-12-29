@@ -118,16 +118,33 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 
 ### Yang aktif sekarang
 
-`config.yaml` - 8 akun paper pola candle, semua dengan jendela entry candle
-60-150s (entry aktual ~120-210s setelah market dibuka). Tiga akun lama di odds
-0.45-0.60, lima akun uji di odds 0.60-0.75:
+`config.yaml` - **satu akun paper** sejak reset 29-12-2026 17:49 WIB: strategi
+terbaik yang profitnya konsisten di kedua periode, `Pola marubozu-bear ·
+45-60c` (odds 0.45-0.60, jendela entry candle 60-150s, entry aktual
+~120-210s setelah market dibuka). Saldo awal $1000.
 
 | Strategi | Mode | Parameter | Status |
 |---|---|---|---|
-| `Pola engulfing-bull · 45-60c` | candle-pattern | pola `engulfing-bull` → UP | ✅ aktif |
-| `Pola marubozu-bear · 45-60c` | candle-pattern | pola `marubozu-bear` → DOWN | ✅ aktif |
-| `Pola tweezer-top · 45-60c` | candle-pattern | pola `tweezer-top` → DOWN | ✅ aktif |
-| `Pola <pola> · 60-75c` (5 pola) | candle-pattern | sama, odds 0.60-0.75 | 🧪 uji sejak 26-12 21:25 |
+| `Pola marubozu-bear · 45-60c` | candle-pattern | pola `marubozu-bear` → DOWN | ✅ aktif (satu-satunya) |
+| `Pola engulfing-bull · 45-60c` | candle-pattern | pola `engulfing-bull` → UP | ❌ dihapus 29-12 |
+| `Pola tweezer-top · 45-60c` | candle-pattern | pola `tweezer-top` → DOWN | ❌ dihapus 29-12 |
+| `Pola <pola> · 60-75c` (5 pola) | candle-pattern | odds 0.60-0.75 | ❌ dihapus 29-12 |
+
+Alasan penghapusan (bukti lengkap di bagian karakteristik WON vs LOST di bawah
+dan `research/README.md` bagian 14):
+
+| Strategi dihapus | N | WR | BE | EV | SE | t | Total | PF |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5 akun pola `60-75c` | 352 | 61.4% | 68.3% | **-$1.03** | 0.44 | -2.34 | -$361.90 | 0.74 |
+| `Pola engulfing-bull · 45-60c` | 172 | 50.6% | 54.7% | -$0.82 | 0.73 | -1.12 | -$140.70 | 0.84 |
+| `Pola tweezer-top · 45-60c` | 162 | 54.9% | 53.4% | +$0.22 | 0.76 | +0.29 | +$35.00 | 1.05 |
+| `Pola marubozu-bear · 45-60c` (dipertahankan) | 96 | 60.4% | 54.8% | **+$1.10** | 0.96 | +1.14 | +$105.40 | 1.27 |
+
+Akun lama non-aktif (`RSI14 down 30-45 · 45-60c`, `Up 45-60c`, `Pola
+marubozu-bull · 45-60c`, `Pola tweezer-bottom · 45-60c`) tidak lagi ada di
+`config.yaml`. Seluruh riwayat lama tetap tersimpan di
+`data/paper.db.bak-20261229-174904-pre-reset` (1.854 posisi resolved, 12 akun);
+`data/paper.db` dimulai baru dengan 1 akun bersaldo $1000.
 
 #### Uji out-of-sample: pola yang disetujui pasar (odds 0.60-0.75)
 
@@ -153,8 +170,9 @@ sampel** (2.8 sigma).
 (modelnya kurang yakin, dan pasar sudah memperhitungkannya). Tambahan dari pola
 hanya ±0.8 poin (SE 0.5) selama 6 bulan, dan nol pada minggu yang sama dengan
 data log. Jadi angka +$0.86 kemungkinan fluktuasi sampel 4 hari; harapan akun
-uji sekitar impas. Kelima akun `60-75c` tetap mengujinya ke depan dengan nama
-sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 2 SE.
+uji sekitar impas. Kelima akun `60-75c` sudah mengujinya ke depan dengan nama
+sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 2 SE;
+hasil 29-12-2026 (352 trade) negatif signifikan → kelima akun dihapus.
 
 **Status uji 29-12-2026 17:40 WIB** (ask asli + fee + depth, settle resmi):
 
@@ -164,12 +182,14 @@ sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 
 | 3 akun pola `45-60c` | 430 | 54.4% | 0.533 | 54.2% | -$0.00 | 0.45 | -0.00 | -$0.30 | 1.00 |
 | 3 akun pola `45-60c` (periode sama) | 183 | 50.8% | 0.539 | 54.8% | -$0.76 | 0.66 | -1.15 | -$139.20 | 0.85 |
 
-Keputusan untuk band `60-75c`: **negatif signifikan** (t -2.34, kelima pola
-negatif, PF 0.74) — kandidat kuat untuk dihentikan. Band `45-60c` secara
-keseluruhan impas: +$0.56 (SE 0.59, N=247) sebelum 26-12 21:25 WIB, -$0.76
-(SE 0.66, N=183) sesudahnya; satu-satunya yang konsisten positif di kedua
-periode adalah `marubozu-bear 45-60c` (N=96, EV +$1.10, SE 0.96), belum
-signifikan secara statistik.
+Keputusan yang dipakai 29-12-2026: band `60-75c` **negatif signifikan**
+(t -2.34, kelima pola negatif, PF 0.74) → kelima akun dihapus. Band `45-60c`
+secara keseluruhan impas: +$0.56 (SE 0.59, N=247) sebelum 26-12 21:25 WIB,
+-$0.76 (SE 0.66, N=183) sesudahnya; satu-satunya yang konsisten positif di
+kedua periode adalah `marubozu-bear 45-60c` (N=96, WR 60.4% vs BE 54.8%,
+EV +$1.10, SE 0.96, t +1.14, PF 1.27), belum signifikan secara statistik.
+Karena itu hanya akun tersebut yang dipertahankan, dan paper DB di-reset
+sehingga evaluasi berikutnya bersih dan out-of-sample.
 
 #### Karakteristik WON vs LOST (29-12-2026, `research/win_loss.py`)
 
@@ -194,10 +214,16 @@ bagian 14.
   `logit(odds)` signifikan (z +2.58); fitur lain tidak ada yang mencapai
   2 SE setelah dikontrol harga. Artinya seluruh selisih WON/LOST sebagian
   besar sudah tercermin di harga entry.
-- **Kesimpulan**: bukti terkuat adalah berhenti band `60-75c`. Untuk
-  mempertahankan/mencari peluang tinggi, kandidat filter (lebar BB
-  0.30-0.50%, candle ke-1, jam 00-06 WIB) harus diuji out-of-sample sebelum
-  dipakai.
+- **Kesimpulan**: bukti terkuat adalah berhenti band `60-75c`, sehingga 5 akun
+  `60-75c` dihapus 29-12-2026. `engulfing-bull 45-60c` (negatif, memburuk
+  setelah 26-12: -$2.32, SE 1.03) dan `tweezer-top 45-60c` (positif tipis
+  +$0.22, SE 0.76; sesudah 26-12 -$0.14) juga dihapus. Hanya `marubozu-bear
+  45-60c` yang dipertahankan. Kandidat filter peluang tinggi (lebar BB
+  0.30-0.50%, odds 0.55-0.60, candle ke-1, jam 00-06 WIB) belum ada yang
+  mencapai 1,2 SE → tidak dipakai dulu; ledger sudah menyimpan `bb_upper`,
+  `bb_lower`, `bb_mid` sehingga kandidat ini bisa dievaluasi out-of-sample
+  setelah data baru terkumpul. Target evaluasi: ≥ 200 trade dengan EV > 0 dan
+  SE yang memadai sebelum menambah filter/strategi.
 
 #### Kecepatan: order book tertinggal ±130 ms dari harga spot
 

@@ -668,6 +668,15 @@ fitur pun yang mencapai 2 SE.
   (kalah -6,78 bps); selisihnya hanya beberapa bps, jadi hasil sangat sensitif
   terhadap harga entry dan fee.
 
+**Keputusan 29-12-2026 yang sudah diterapkan ke `config.yaml`:** 5 akun pola
+`60-75c` dihapus, `engulfing-bull 45-60c` dan `tweezer-top 45-60c` dihapus;
+hanya `Pola marubozu-bear · 45-60c` yang aktif. Ledger paper lama diarsipkan ke
+`data/paper.db.bak-20261229-174904-pre-reset` dan `data/paper.db` dimulai baru
+(29-12-2026 17:49 WIB, saldo $1000, 1 akun) agar evaluasi berikutnya bersih
+out-of-sample. Kandidat filter (lebar BB 0,30-0,50%, odds 0,55-0,60, candle
+ke-1, jam 00-06 WIB) tidak dipakai dulu dan akan dievaluasi setelah data baru
+terkumpul (≥ 200 trade).
+
 Perintah: `.venv-research/bin/python -I research/win_loss.py`
 (output lengkap di `data/research/win_loss_out.txt`).
 
