@@ -179,20 +179,23 @@ dari sampel trade saja, dan mencakup harga yang tidak pernah dibeli bot.
   Evaluasi: setelah >= 200 trade, jalankan ulang skrip ini (akun baru terbaca
   otomatis sebagai keluarga `pola`); pertahankan kalau EV > 0 dengan >= 2 SE.
 
-**Status OOS 27-12 12:33 WIB** (bagian "Ledger per akun" di output skrip):
+**Status OOS 29-12-2026 17:40 WIB** (bagian "Ledger per akun" di output skrip):
 
 | Kelompok | N | WR | Odds rata2 | WR impas | EV/trade | SE | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 5 akun pola 60-75c | 110 | 60,0% | 0,676 | 67,6% | -$1,20 | 0,70 | -$132,30 |
-| 3 akun pola 45-60c (periode sama) | 53 | 62,3% | 0,537 | 53,7% | +$1,45 | 1,27 | +$76,76 |
+| 5 akun pola 60-75c | 352 | 61,4% | 0,677 | 68,3% | -$1,03 | 0,44 | -$361,90 |
+| 3 akun pola 45-60c | 430 | 54,4% | 0,533 | 54,2% | -$0,00 | 0,45 | -$0,30 |
 
-Belum 200 trade, jadi belum diputuskan; sejauh ini akun 60-75c masih negatif
-(sekitar -1,7 SE) tetapi membaik dari -$2,01 pada 07:05 WIB, sejalan dengan
-uji 6 bulan candle di bawah.
+Sudah >200 trade: akun 60-75c rugi signifikan (t -2,34; 5 dari 5 pola negatif),
+jadi kriteria "pertahankan kalau EV > 0 dengan >= 2 SE" tidak terpenuhi. Akun
+45-60c impas keseluruhan, dan sejak 26-12 21:25 (periode sama dengan 60-75c)
+EV -$0,76 (SE 0,66, N=183). Rincian per akun dan per pola: bagian 14
+(`research/win_loss.py`).
 
-Dengan data OOS masuk, kelompok pola 0,60-0,75 sekarang N=617 dari 437 market:
-WR di atas impas +3,9 poin (SE 1,8), EV +$0,61 (SE klaster $0,32) - turun dari
-+5,6 poin / +$0,86 saat angka pertama dihitung.
+Dengan data OOS masuk, kelompok pola 0,60-0,75 di log skip + ledger (dihitung
+27-12 06:30 WIB) adalah N=617 dari 437 market: WR di atas impas +3,9 poin
+(SE 1,8), EV +$0,61 (SE klaster $0,32) - turun dari +5,6 poin / +$0,86 saat
+angka pertama dihitung.
 
 Catatan metode: pesan skip memakai `UP`/`DOWN` sedangkan ledger `Up`/`Down`;
 versi pertama skrip ini tidak menyamakan keduanya sehingga semua sinyal UP
@@ -548,6 +551,126 @@ fee Predict 2%, stake $10, hold sampai settle, satu trade per market per uji.
 Perintah: `.venv-research/bin/python -I research/quotes_signals.py`
 (output lengkap di `data/research/quotes_signals_out.txt`).
 
+### 14. Karakteristik trade WON vs LOST dan strategi resolved win/loss (`win_loss.py`)
+
+Data `data/paper.db` per 29-12-2026 17:40 WIB: 1.854 posisi resolved (973 WON /
+881 LOST), 782 di antaranya dari 8 strategi aktif di `config.yaml`. Metrik: WR;
+BE = titik impas termasuk fee Predict (`odds + 0,02 * min(odds, 1 - odds)`);
+exc = WR - BE (poin persen); EV = rata-rata PnL per trade $10; SE = bootstrap
+cluster per market (2000 sampel, benih 7); t = EV/SE; PF = untung/rugi.
+
+**Per akun aktif (29-12 17:40 WIB):**
+
+| Akun | N | W | L | WR | odds | BE | exc | EV | SE | t | Total | PF |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| engulfing-bull · 45-60c | 172 | 87 | 85 | 50,6% | 0,538 | 54,7% | -4,1 | -$0,82 | 0,73 | -1,12 | -$140,70 | 0,84 |
+| marubozu-bear · 45-60c | 96 | 58 | 38 | 60,4% | 0,539 | 54,8% | +5,6 | +$1,10 | 0,96 | +1,14 | +$105,40 | 1,27 |
+| tweezer-top · 45-60c | 162 | 89 | 73 | 54,9% | 0,525 | 53,4% | +1,5 | +$0,22 | 0,76 | +0,29 | +$35,00 | 1,05 |
+| engulfing-bull · 60-75c | 89 | 56 | 33 | 62,9% | 0,672 | 67,9% | -4,9 | -$0,74 | 0,77 | -0,96 | -$66,20 | 0,80 |
+| marubozu-bear · 60-75c | 71 | 47 | 24 | 66,2% | 0,687 | 69,3% | -3,1 | -$0,45 | 0,83 | -0,55 | -$32,20 | 0,87 |
+| marubozu-bull · 60-75c | 66 | 38 | 28 | 57,6% | 0,689 | 69,6% | -12,0 | -$1,69 | 0,91 | -1,87 | -$111,80 | 0,60 |
+| tweezer-bottom · 60-75c | 56 | 34 | 22 | 60,7% | 0,672 | 67,8% | -7,1 | -$1,10 | 0,96 | -1,14 | -$61,30 | 0,72 |
+| tweezer-top · 60-75c | 70 | 41 | 29 | 58,6% | 0,665 | 67,2% | -8,6 | -$1,29 | 0,88 | -1,47 | -$90,30 | 0,69 |
+
+**Kelompok aktif:**
+
+| Kelompok | N | WR | BE | exc | EV | SE | t | Total | PF |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Semua aktif | 782 | 57,5% | 60,6% | -3,0 | -$0,46 | 0,35 | -1,33 | -$362,10 | 0,89 |
+| Band 45-60 | 430 | 54,4% | 54,2% | +0,2 | -$0,00 | 0,45 | -0,00 | -$0,30 | 1,00 |
+| Band 60-75 | 352 | 61,4% | 68,3% | -7,0 | -$1,03 | 0,44 | -2,34 | -$361,90 | 0,74 |
+| Band 45-60 sejak 26-12 21:25 | 183 | 50,8% | 54,8% | -3,9 | -$0,76 | 0,66 | -1,15 | -$139,20 | 0,85 |
+| Band 60-75 sejak 26-12 21:25 | 352 | 61,4% | 68,3% | -7,0 | -$1,03 | 0,44 | -2,34 | -$361,90 | 0,74 |
+
+**Karakteristik WON (450 trade) vs LOST (332 trade) pada strategi aktif:**
+
+| Fitur | WON | LOST | Selisih |
+|---|---:|---:|---:|
+| odds entry | 0,6064 | 0,5863 | +0,0201 |
+| titik impas (odds + fee) | 0,6141 | 0,5943 | +0,0198 |
+| detik entry dalam window | 159,7 | 163,1 | -3,4 |
+| candle open (S+60/120) | 83,9 | 87,3 | -3,4 |
+| lebar Bollinger | 0,357% | 0,341% | +0,016% |
+| momentum awal window (bps) | +2,41 | +1,61 | +0,80 |
+| momentum 5 menit sebelum entry (bps) | +2,06 | +2,17 | -0,10 |
+| momentum 15 menit sebelum entry (bps) | +1,50 | +4,44 | -2,94 |
+| gerak sisa window searah trade (bps) | +4,47 | -6,78 | +11,25 |
+| candle ke-1 (entry 120-150 dtk) | 60,2% | 54,5% | +5,7 poin |
+| sisi Up | 47,8% | 50,6% | -2,8 poin |
+| jam 12-24 WIB | 45,8% | 53,3% | -7,5 poin |
+
+**Kelompok berdasarkan fitur (semua trade aktif):**
+
+| Harga entry | N | WR | BE | EV | SE |
+|---|---:|---:|---:|---:|---:|
+| 0,45-0,50 | 110 | 44,5% | 48,0% | -$0,72 | 1,04 |
+| 0,50-0,55 | 128 | 50,0% | 53,1% | -$0,57 | 0,91 |
+| 0,55-0,60 | 165 | 61,8% | 58,1% | +$0,66 | 0,68 |
+| 0,60-0,65 | 123 | 56,9% | 62,4% | -$0,89 | 0,90 |
+| 0,65-0,70 | 120 | 66,7% | 67,5% | -$0,10 | 0,81 |
+| 0,70-0,75 | 115 | 61,7% | 72,5% | -$1,50 | 0,76 |
+
+| Potongan | N | WR | BE | EV | SE | t |
+|---|---:|---:|---:|---:|---:|---:|
+| Candle ke-1 (entry 120-150 dtk) | 452 | 60,0% | 60,5% | -$0,13 | 0,52 | -0,25 |
+| Candle ke-2 (entry 180-210 dtk) | 330 | 54,2% | 60,6% | -$0,92 | 0,63 | -1,47 |
+| Jam 00-06 WIB | 212 | 62,7% | 60,3% | +$0,45 | 0,60 | +0,75 |
+| Jam 06-12 WIB | 187 | 59,4% | 61,3% | -$0,21 | 0,74 | -0,28 |
+| Jam 12-18 WIB | 189 | 52,9% | 60,2% | -$1,18 | 0,75 | -1,57 |
+| Jam 18-24 WIB | 194 | 54,6% | 60,6% | -$1,00 | 0,76 | -1,32 |
+| Lebar BB 0,00-0,15% | 105 | 58,1% | 62,4% | -$0,58 | 1,06 | -0,55 |
+| Lebar BB 0,15-0,25% | 206 | 50,5% | 60,9% | -$1,62 | 0,71 | -2,29 |
+| Lebar BB 0,25-0,30% | 102 | 56,9% | 61,2% | -$0,59 | 1,02 | -0,58 |
+| Lebar BB 0,30-0,50% | 228 | 65,4% | 60,9% | +$0,67 | 0,63 | +1,06 |
+| Lebar BB 0,50-0,70% | 91 | 57,1% | 58,2% | -$0,13 | 0,59 | -0,13 |
+| Lebar BB 0,70-3,00% | 50 | 52,0% | 57,1% | -$0,97 | 1,20 | -0,80 |
+
+**Stabilitas waktu (cutoff 26-12-2026 21:25 WIB, saat akun 60-75 mulai):**
+
+| Kelompok | Sebelum | Sesudah |
+|---|---:|---:|
+| Band 45-60 | +$0,56 (SE 0,59, N=247) | -$0,76 (SE 0,66, N=183) |
+| Band 60-75 | - | -$1,03 (SE 0,44, N=352) |
+| engulfing-bull 45-60 | +$0,37 (SE 0,97, N=96) | -$2,32 (SE 1,03, N=76, t -2,24) |
+| marubozu-bear 45-60 | +$1,17 (SE 1,30, N=51) | +$1,02 (SE 1,37, N=45) |
+| tweezer-top 45-60 | +$0,44 (SE 0,97, N=100) | -$0,14 (SE 1,21, N=62) |
+| Lebar BB 0,30-0,50% | +$0,53 (SE 1,05, N=75) | +$0,74 (SE 0,77, N=153) |
+| Lebar BB di luar 0,30-0,50% | +$0,58 (SE 0,74, N=172) | -$1,61 (SE 0,52, N=382, t -3,11) |
+
+**Regresi logistik outcome Up ~ logit(odds) + fitur (SE cluster per market):**
+logit(odds) +1,149 (SE 0,445, z +2,58); band 60-75 -0,339 (SE 0,273, z
+-1,24); lebar BB +0,370 (SE 0,573, z +0,64); (lebar BB-0,30)² +0,008 (z +0,01);
+candle ke-2 -0,251 (SE 0,221, z -1,13); jam 12-24 -0,280 (SE 0,176, z -1,59);
+sisi Up -0,203 (SE 0,221, z -0,92). Setelah dikontrol odds, tidak ada satu
+fitur pun yang mencapai 2 SE.
+
+**Kesimpulan:**
+
+- Bukti terkuat adalah kerugian band 60-75: 352 trade, WR 61,4% vs titik impas
+  68,3% (-7,0 poin), EV -$1,03/trade, SE 0,44 (t -2,34), 5 dari 5 pola negatif.
+  Harga 0,70-0,75 paling buruk: WR 61,7% vs 72,5% impas, EV -$1,50 (SE 0,76,
+  t -1,98). Menang lebih sering tidak menutupi harga beli yang terlalu mahal.
+- Band 45-60 impas keseluruhan (EV -$0,00, SE 0,45). Satu-satunya akun yang
+  konsisten positif di kedua paruh waktu adalah marubozu-bear 45-60c (+$1,10,
+  SE 0,96, N=96); belum signifikan (t +1,14). tweezer-top 45-60c +$0,22 (SE
+  0,76); engulfing-bull 45-60c -$0,82 dan -$2,32 setelah 26-12 (t -2,24).
+- Kandidat "peluang tinggi" dari fitur pra-entry: lebar BB 0,30-0,50% memberi
+  EV +$0,67 (SE 0,63, t +1,06), positif di kedua band dan kedua paruh waktu;
+  harga 0,55-0,60 memberi +$0,66 (SE 0,68, t +0,98); candle ke-1 lebih baik
+  dari ke-2 (-$0,13 vs -$0,92). Semua belum signifikan, jadi hanya kandidat
+  filter yang harus diuji out-of-sample.
+- Karakteristik "antisipasi loss": hindari band 60-75 dan harga >= 0,70;
+  waspadai candle ke-2, jam 12-24 WIB (EV -$1,09, SE 0,52, t -2,08), dan
+  lebar BB 0,15-0,25% (EV -$1,62, SE 0,71, t -2,29). Di regresi multivariat
+  fitur-fitur ini melemah (< 1,6 SE), jadi anggap sebagai peringatan, bukan
+  hukum.
+- Trade yang menang rata-rata bergerak +4,47 bps searah trade di sisa window
+  (kalah -6,78 bps); selisihnya hanya beberapa bps, jadi hasil sangat sensitif
+  terhadap harga entry dan fee.
+
+Perintah: `.venv-research/bin/python -I research/win_loss.py`
+(output lengkap di `data/research/win_loss_out.txt`).
+
 ## Skrip
 
 | Skrip | Fungsi |
@@ -572,3 +695,4 @@ Perintah: `.venv-research/bin/python -I research/quotes_signals.py`
 | `quotes_ev.py` | EV tick-level `quotes.db`: kalibrasi, favorit akhir window, edge model |
 | `pattern_price_check.py` | Pola candle vs harga pasar nyata (`market_cache.json`), cermin/fade |
 | `quotes_signals.py` | Microstructure `quotes.db`: imbalance top of book, edge model per waktu, fade awal, reversal |
+| `win_loss.py` | Karakteristik trade WON vs LOST, strategi resolved win/loss, kandidat filter |

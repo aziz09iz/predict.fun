@@ -156,18 +156,48 @@ data log. Jadi angka +$0.86 kemungkinan fluktuasi sampel 4 hari; harapan akun
 uji sekitar impas. Kelima akun `60-75c` tetap mengujinya ke depan dengan nama
 sendiri. Keputusan setelah ≥ 200 trade: dipertahankan kalau EV > 0 dengan ≥ 2 SE.
 
-**Status uji 27-12-2026 12:33 WIB** (ask asli + fee + depth, settle resmi):
+**Status uji 29-12-2026 17:40 WIB** (ask asli + fee + depth, settle resmi):
 
-| Kelompok | N | WR | Odds rata2 | WR impas | EV/trade | SE | Total |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| 5 akun pola `60-75c` | 110 | 60.0% | 0.676 | 67.6% | **-$1.20** | 0.70 | -$132.30 |
-| 3 akun pola `45-60c` (periode sama) | 53 | 62.3% | 0.537 | 53.7% | +$1.45 | 1.27 | +$76.76 |
+| Kelompok | N | WR | Odds rata2 | WR impas | EV/trade | SE | t | Total | PF |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5 akun pola `60-75c` | 352 | 61.4% | 0.677 | 68.3% | **-$1.03** | 0.44 | -2.34 | -$361.90 | 0.74 |
+| 3 akun pola `45-60c` | 430 | 54.4% | 0.533 | 54.2% | -$0.00 | 0.45 | -0.00 | -$0.30 | 1.00 |
+| 3 akun pola `45-60c` (periode sama) | 183 | 50.8% | 0.539 | 54.8% | -$0.76 | 0.66 | -1.15 | -$139.20 | 0.85 |
 
-Belum 200 trade, jadi belum diputuskan; sejauh ini akun `60-75c` masih negatif
-(±-1.7 SE) tetapi membaik dari -$2,01 pada 07:05 WIB, sejalan dengan hasil uji
-6 bulan candle. Angka kelompok pola 0,60-0,75 di log + ledger (N=617 dari 437
-market, dihitung 06:30 WIB) adalah +3,9 poin (SE 1,8) / +$0,61 (SE klaster
-$0,32).
+Keputusan untuk band `60-75c`: **negatif signifikan** (t -2.34, kelima pola
+negatif, PF 0.74) — kandidat kuat untuk dihentikan. Band `45-60c` secara
+keseluruhan impas: +$0.56 (SE 0.59, N=247) sebelum 26-12 21:25 WIB, -$0.76
+(SE 0.66, N=183) sesudahnya; satu-satunya yang konsisten positif di kedua
+periode adalah `marubozu-bear 45-60c` (N=96, EV +$1.10, SE 0.96), belum
+signifikan secara statistik.
+
+#### Karakteristik WON vs LOST (29-12-2026, `research/win_loss.py`)
+
+Analisis 782 trade strategi aktif (450 WON / 332 LOST) terhadap fitur yang
+diketahui saat entry (tanpa lookahead), hasil lengkap di `research/README.md`
+bagian 14.
+
+- **Yang menang**: odds lebih tinggi (0.606 vs 0.586 — favorit memang lebih
+  sering menang), lebih sering candle ke-1 (60.2% vs 54.5%), lebar Bollinger
+  lebih besar (0.357% vs 0.341%), momentum pra-entry positif. Gerak BTC sisa
+  window searah: +4.47 bps (WON) vs -6.78 bps (LOST).
+- **Yang kalah**: dominan band `60-75c` / odds ≥ 0.70; lebar BB 0.15-0.25%
+  (EV -$1.62, SE 0.71, t -2.29); jam 12-24 WIB (EV -$1.09, SE 0.52, t -2.08);
+  candle ke-2 (EV -$0.92, SE 0.63); di luar lebar BB 0.30-0.50% setelah 26-12
+  (EV -$1.61, SE 0.52, t -3.11).
+- **Kandidat peluang tinggi (post hoc, belum terbukti)**: lebar BB 0.30-0.50%
+  (N=228, WR 65.4% vs BE 60.9%, EV +$0.67, SE 0.63), odds 0.55-0.60 (N=165,
+  EV +$0.66, SE 0.68), candle ke-1 (EV -$0.13 vs -$0.92), jam 00-06 WIB
+  (EV +$0.45, SE 0.60). Semua < 1,2 SE → belum bisa disimpulkan.
+- **Regresi logistik** (outcome ~ logit(odds) + band 60-75 + lebar BB +
+  candle ke-2 + jam 12-24 + sisi Up, SE cluster per market): hanya
+  `logit(odds)` signifikan (z +2.58); fitur lain tidak ada yang mencapai
+  2 SE setelah dikontrol harga. Artinya seluruh selisih WON/LOST sebagian
+  besar sudah tercermin di harga entry.
+- **Kesimpulan**: bukti terkuat adalah berhenti band `60-75c`. Untuk
+  mempertahankan/mencari peluang tinggi, kandidat filter (lebar BB
+  0.30-0.50%, candle ke-1, jam 00-06 WIB) harus diuji out-of-sample sebelum
+  dipakai.
 
 #### Kecepatan: order book tertinggal ±130 ms dari harga spot
 
