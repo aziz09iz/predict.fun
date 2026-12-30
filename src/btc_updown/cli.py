@@ -128,6 +128,15 @@ def run_mock(cfg) -> None:
         )
 
 
+def select_specs(cfg, live: bool = False):
+    """Strategi yang dijalankan. Akun live melewati strategi paper_only."""
+    return [
+        spec
+        for spec in cfg.strategy_specs
+        if spec.enabled and not (live and spec.paper_only)
+    ]
+
+
 def run_live(cfg, tg, args) -> int:
     """Preflight / eksekusi live dengan guardrail."""
     if not cfg.live_enabled:
@@ -185,9 +194,9 @@ def run_live(cfg, tg, args) -> int:
         )
         return 1
 
-    specs = [spec for spec in cfg.strategy_specs if spec.enabled]
+    specs = [spec for spec in cfg.strategy_specs if spec.enabled and not spec.paper_only]
     if not specs:
-        print("⛔ tidak ada strategi enabled di config.yaml.")
+        print("⛔ tidak ada strategi enabled (non paper_only) di config.yaml.")
         return 1
     if len(specs) > 1:
         print(
@@ -241,6 +250,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-setup", action="store_true", help="siapkan approval trading Predict lalu keluar")
     parser.add_argument("--live", action="store_true", help="eksekusi order nyata (butuh live.enabled)")
     parser.add_argument("--config", default="config.yaml", help="path config.yaml")
+    parser.add_argument(
+        "--no-commands", action="store_true",
+        help="jangan poll command Telegram (pakai kalau service lain sudah polling token yang sama)",
+    )
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -264,11 +277,15 @@ def main(argv: list[str] | None = None) -> int:
         print("Pesan test terkirim." if ok else "Telegram tidak dikonfigurasi atau gagal.")
         return 0 if ok else 1
 
-    bot = Bot(cfg, tg=tg, verbose=args.verbose, settings_path=args.config)
+    bot = Bot(
+        cfg, tg=tg, verbose=args.verbose, settings_path=args.config,
+        listen_commands=not args.no_commands,
+    )
     active = sum(1 for r in bot.runtimes if r.spec.enabled)
     bot.log(
         f"mulai · paper only · {active}/{len(bot.runtimes)} akun aktif · stake {money(cfg.stake)} · "
         f"strategi: {', '.join(f'{r.spec.name} ({r.spec.max_price:.2f})' + ('' if r.spec.enabled else ' [off]') for r in bot.runtimes)} · "
+        f"filter: {cfg.entry_filters.label()} · "
         f"websocket={cfg.prefer_websocket} · telegram={'on' if tg.enabled else 'off'} · "
         f"quote={'on' if bot.recorder else 'off'}"
     )

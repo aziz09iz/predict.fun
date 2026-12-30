@@ -2,17 +2,22 @@
 Description=BTC Up/Down 5m paper trading bot
 After=network-online.target
 Wants=network-online.target
+OnFailure=btc-updown-alert@%n.service
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/btc-updown-paper
-EnvironmentFile=/opt/btc-updown-paper/.env
-ExecStart=/opt/btc-updown-paper/.venv/bin/python -m btc_updown
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/zcode/btc-updown-paper
+EnvironmentFile=/home/ubuntu/zcode/btc-updown-paper/.env
+ExecStart=/home/ubuntu/zcode/btc-updown-paper/.venv/bin/python -m btc_updown
 Restart=always
 RestartSec=5
-# Log ke data/bot.log (di-rotate oleh logrotate)
-StandardOutput=append:/opt/btc-updown-paper/data/bot.log
-StandardError=append:/opt/btc-updown-paper/data/bot.log
+# SIGINT agar shutdown rapi (listener Telegram, WebSocket, dsb).
+KillSignal=SIGINT
+TimeoutStopSec=30
+StandardOutput=append:/home/ubuntu/zcode/btc-updown-paper/data/bot.log
+StandardError=append:/home/ubuntu/zcode/btc-updown-paper/data/bot.log
 
 [Install]
 WantedBy=multi-user.target

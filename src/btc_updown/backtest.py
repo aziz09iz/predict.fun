@@ -30,7 +30,24 @@ from pathlib import Path
 
 from .feeds.http import HttpError, get_json
 from .feeds.predictfun import PredictFunClient, aligned_start, walk_levels
-from .indicators import bollinger, ema, roc, rsi
+from .indicators import (
+    adx,
+    atr,
+    bollinger,
+    cci,
+    cmf,
+    donchian,
+    ema,
+    fisher,
+    macd,
+    mfi,
+    obv_slope,
+    roc,
+    rsi,
+    stochastic,
+    vwap,
+    williams_r,
+)
 from .models import DOWN, UP, Candle
 from .patterns import PATTERN_DIRECTIONS, detect_pattern
 
@@ -126,6 +143,8 @@ class Variant:
     min_price: float = 0.0  # odds minimum saat entry (filter harga bawah)
     entry_min: int = 0  # jendela entry min (detik sejak market dibuka, waktu open candle)
     entry_max: int = 0  # jendela entry max (0 = tanpa batas)
+    entry_min_frac: float = 0.0  # filter waktu entry (fraksi window market)
+    entry_max_frac: float = 1.0
 
 
 DEFAULT_VARIANTS = [
@@ -145,6 +164,7 @@ BASELINE_VARIANT = Variant("Baseline always UP", 20, 2.0, "always-up", 1.01)
 
 ALWAYS_MODES = {"always-up", "always-down", "follow", "fade"}
 RSI_MODES = {"rsi-reversal", "rsi-momentum"}
+STOCH_MODES = {"stoch-momentum", "stoch-reversal"}
 COMBINED_MODES = {"bb-rsi-confirm", "bb-rsi-fade", "bb-rsi-early", "rsi-band-rev"}
 TREND_MODES = {"ema-cross", "roc-mom"}
 
@@ -182,6 +202,95 @@ def extra_variants() -> list[Variant]:
     for period in (5, 10, 20):
         for mp in (0.60, 1.01):
             out.append(Variant(f"ROC{period} {'60c' if mp < 1 else 'nolim'}", period, 2.0, "roc-mom", mp))
+    return out
+
+
+def indicator_variants() -> list[Variant]:
+    """Scan indikator baru: Stochastic, MACD, Williams %R, CCI."""
+    out = []
+    for period in (7, 14, 21):
+        for mp in (0.60, 1.01):
+            tag = "60c" if mp < 1 else "nolim"
+            out.append(Variant(f"Stoch{period} mom {tag}", period, 2.0, "stoch-momentum", mp, 20, 80))
+            out.append(Variant(f"Stoch{period} rev {tag}", period, 2.0, "stoch-reversal", mp, 20, 80))
+    for period in (10, 20, 40):
+        for mp in (0.60, 1.01):
+            tag = "60c" if mp < 1 else "nolim"
+            out.append(Variant(f"MACD{period} cross {tag}", period, 2.0, "macd-cross", mp))
+    return out
+
+
+def macd_filter_variants() -> list[Variant]:
+    """Tingkatkan win rate/PF MACD20 dengan filter konfirmasi."""
+    out = []
+    for mp in (0.60, 1.01):
+        tag = "60c" if mp < 1 else "nolim"
+        out.append(Variant(f"MACD20 zero {tag}", 20, 2.0, "macd-zero", mp))
+        for rsi_period in (5, 14):
+            out.append(Variant(f"MACD20+RSI{rsi_period} {tag}", 20, 2.0, "macd-rsi", mp, 50, 50, rsi_period))
+            out.append(Variant(f"MACD20+Stoch{rsi_period} {tag}", 20, 2.0, "macd-stoch", mp, 50, 50, rsi_period))
+    return out
+
+
+def frontier_variants() -> list[Variant]:
+    """Indikator baru: Donchian, Keltner (ATR), ADX/DMI, OBV."""
+    out = []
+    for period in (10, 20, 40):
+        for mp in (0.60, 1.01):
+            tag = "60c" if mp < 1 else "nolim"
+            out.append(Variant(f"Donchian{period} {tag}", period, 2.0, "donchian-break", mp))
+            out.append(Variant(f"Keltner{period}x2 {tag}", period, 2.0, "keltner-break", mp))
+            out.append(Variant(f"ADX{period} trend {tag}", period, 2.0, "adx-trend", mp, 20, 70))
+            out.append(Variant(f"MFI{period} mom {tag}", period, 2.0, "mfi-momentum", mp, 20, 80))
+            out.append(Variant(f"MFI{period} rev {tag}", period, 2.0, "mfi-reversal", mp, 20, 80))
+            out.append(Variant(f"CMF{period} trend {tag}", period, 2.0, "cmf-trend", mp))
+            out.append(Variant(f"Fisher{period} cross {tag}", period, 2.0, "fisher-cross", mp))
+            out.append(Variant(f"Squeeze{period} break {tag}", period, 2.0, "squeeze-break", mp))
+            out.append(Variant(f"VWAP{period} trend {tag}", period, 2.0, "vwap-trend", mp))
+    return out
+
+
+def extreme_variants() -> list[Variant]:
+    """Varian yang butuh odds: beli longshot murah / favorit mahal (replay saja)."""
+    out = []
+    for thr in (0.05, 0.10, 0.15):
+        out.append(Variant(f"Longshot <= {thr:.2f}", 20, 2.0, "longshot-buy", 1.01, thr, 70))
+    for thr in (0.85, 0.90, 0.95):
+        out.append(Variant(f"Favorit >= {thr:.2f}", 20, 2.0, "favorite-buy", 1.01, 30, thr))
+    return out
+
+
+def creative_variants() -> list[Variant]:
+    """Varian baru: ensemble voting dan pola streak candle."""
+    out = []
+    for period in (5, 14, 20):
+        for mp in (0.60, 1.01):
+            tag = "60c" if mp < 1 else "nolim"
+            out.append(Variant(f"Ensemble p{period} {tag}", period, 2.0, "ensemble", mp, 30, 70, 5))
+    for n in (2, 3, 4):
+        for mp in (0.60, 1.01):
+            tag = "60c" if mp < 1 else "nolim"
+            out.append(Variant(f"Streak{n} follow {tag}", n, 2.0, "streak-follow", mp))
+    return out
+
+
+def timing_variants() -> list[Variant]:
+    """Uji kapan entry bernilai: awal/tengah/akhir window 5 menit."""
+    out = []
+    bases = (
+        ("EMA5/10", 10, "ema-cross"),
+        ("ROC5", 5, "roc-mom"),
+        ("MACD20", 20, "macd-cross"),
+        ("Stoch14", 14, "stoch-momentum"),
+    )
+    for label, period, mode in bases:
+        for lo, hi, tag in ((0.0, 0.4, "awal"), (0.4, 0.8, "tengah"), (0.6, 1.0, "akhir")):
+            out.append(
+                Variant(
+                    f"{label} {tag} {lo:.1f}-{hi:.1f}", period, 2.0, mode, 1.01,
+                    entry_min_frac=lo, entry_max_frac=hi,
+                )
+            )
     return out
 
 
@@ -278,6 +387,9 @@ def iter_candidates(
     berguna untuk walk-forward.
     """
     closes = [c.close for c in candles]
+    highs = [c.high for c in candles]
+    lows = [c.low for c in candles]
+    volumes = [c.volume for c in candles]
     first_ts = candles[0].ts if candles else 0
     seen: set[str] = set()
     for i, candle in enumerate(candles):
@@ -295,6 +407,9 @@ def iter_candidates(
             sec_into = candle.ts - start_market
             if sec_into < variant.entry_min or (variant.entry_max and sec_into > variant.entry_max):
                 continue
+        frac = (close_ts - start_market) / 300.0
+        if not (variant.entry_min_frac <= frac <= variant.entry_max_frac):
+            continue
 
         if variant.mode == "candle-pattern":
             # Semua pola hanya melihat maksimal 3 candle terakhir.
@@ -382,6 +497,199 @@ def iter_candidates(
                 if value is None or value == 0:
                     continue
                 side = UP if value > 0 else DOWN
+            yield slug, candle, side, None
+            continue
+
+        if variant.mode in ("macd-rsi", "macd-stoch", "macd-zero"):
+            mv = macd(closes[: i + 1], max(2, variant.period // 2), variant.period,
+                      max(2, variant.period // 4))
+            if mv is None:
+                continue
+            hist = mv[2]
+            if variant.mode == "macd-zero":
+                yield slug, candle, (UP if mv[0] > 0 else DOWN), None
+                continue
+            if variant.mode == "macd-rsi":
+                confirm = rsi(closes[: i + 1], variant.rsi_period)
+            else:
+                sv = stochastic(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.rsi_period)
+                confirm = sv[0] if sv is not None else None
+            if confirm is None:
+                continue
+            if hist > 0 and confirm >= variant.high:
+                yield slug, candle, UP, None
+            elif hist < 0 and confirm <= variant.low:
+                yield slug, candle, DOWN, None
+            continue
+
+        if variant.mode == "squeeze-break":
+            bands = bollinger(closes[: i + 1], variant.period, variant.mult)
+            band = atr(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.period)
+            if bands is None or band is None:
+                continue
+            _mid, upper, lower = bands
+            if (upper - lower) < 2 * variant.mult * band:
+                continue
+            if closes[i] > upper:
+                yield slug, candle, UP, None
+            elif closes[i] < lower:
+                yield slug, candle, DOWN, None
+            continue
+
+        if variant.mode == "vwap-trend":
+            value = vwap(closes[: i + 1], volumes[: i + 1], variant.period)
+            if value is None:
+                continue
+            yield slug, candle, (UP if closes[i] > value else DOWN), None
+            continue
+
+        if variant.mode in ("mfi-momentum", "mfi-reversal"):
+            value = mfi(highs[: i + 1], lows[: i + 1], closes[: i + 1], volumes[: i + 1], variant.period)
+            if value is None:
+                continue
+            if value <= variant.low:
+                raw = UP
+            elif value >= variant.high:
+                raw = DOWN
+            else:
+                continue
+            yield slug, candle, (raw if variant.mode == "mfi-reversal" else (DOWN if raw == UP else UP)), None
+            continue
+
+        if variant.mode == "cmf-trend":
+            value = cmf(highs[: i + 1], lows[: i + 1], closes[: i + 1], volumes[: i + 1], variant.period)
+            if value is None or value == 0:
+                continue
+            yield slug, candle, (UP if value > 0 else DOWN), None
+            continue
+
+        if variant.mode == "fisher-cross":
+            value = fisher(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.period)
+            if value is None:
+                continue
+            yield slug, candle, (UP if value[0] > value[1] else DOWN), None
+            continue
+
+        if variant.mode == "donchian-break":
+            channel = donchian(highs[: i + 1], lows[: i + 1], variant.period)
+            if channel is None:
+                continue
+            upper, lower = channel
+            if closes[i] > upper:
+                yield slug, candle, UP, None
+            elif closes[i] < lower:
+                yield slug, candle, DOWN, None
+            continue
+
+        if variant.mode == "keltner-break":
+            mid = ema(closes[: i + 1], variant.period)
+            band = atr(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.period)
+            if mid is None or band is None:
+                continue
+            if closes[i] > mid + variant.mult * band:
+                yield slug, candle, UP, None
+            elif closes[i] < mid - variant.mult * band:
+                yield slug, candle, DOWN, None
+            continue
+
+        if variant.mode == "adx-trend":
+            value = adx(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.period)
+            if value is None or value[0] < variant.low:
+                continue
+            yield slug, candle, (UP if value[1] > value[2] else DOWN), None
+            continue
+
+        if variant.mode == "obv-trend":
+            slope = obv_slope(closes[: i + 1], volumes[: i + 1], variant.period)
+            if slope is None or slope == 0:
+                continue
+            yield slug, candle, (UP if slope > 0 else DOWN), None
+            continue
+
+        if variant.mode == "ensemble":
+            rv = rsi(closes[: i + 1], variant.rsi_period)
+            mv = macd(closes[: i + 1], max(2, variant.period // 2), variant.period,
+                      max(2, variant.period // 4))
+            sv = stochastic(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.period)
+            if rv is None or mv is None or sv is None:
+                continue
+            k, hist = sv[0], mv[2]
+            up_votes = int(rv >= variant.high) + int(hist > 0) + int(k >= variant.high)
+            down_votes = int(rv <= variant.low) + int(hist < 0) + int(k <= variant.low)
+            if up_votes >= 2:
+                yield slug, candle, UP, None
+            elif down_votes >= 2:
+                yield slug, candle, DOWN, None
+            continue
+
+        if variant.mode in ("streak-follow", "streak-fade"):
+            streak = 0
+            for j in range(i, 0, -1):
+                if closes[j] > closes[j - 1]:
+                    direction = 1
+                elif closes[j] < closes[j - 1]:
+                    direction = -1
+                else:
+                    break
+                if streak and (streak > 0) != (direction > 0):
+                    break
+                streak += direction
+            if abs(streak) < variant.period:
+                continue
+            rising = streak > 0
+            if variant.mode == "streak-follow":
+                yield slug, candle, (UP if rising else DOWN), None
+            else:
+                yield slug, candle, (DOWN if rising else UP), None
+            continue
+
+        if variant.mode in STOCH_MODES:
+            value = stochastic(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.period)
+            if value is None:
+                continue
+            k, _d = value
+            if k <= variant.low:
+                side = DOWN if variant.mode == "stoch-momentum" else UP
+            elif k >= variant.high:
+                side = UP if variant.mode == "stoch-momentum" else DOWN
+            else:
+                continue
+            yield slug, candle, side, None
+            continue
+
+        if variant.mode == "macd-cross":
+            value = macd(
+                closes[: i + 1], max(2, variant.period // 2), variant.period,
+                max(2, variant.period // 4),
+            )
+            if value is None:
+                continue
+            yield slug, candle, UP if value[2] > 0 else DOWN, None
+            continue
+
+        if variant.mode == "williams-rev":
+            value = williams_r(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.period)
+            if value is None:
+                continue
+            if value <= -(100 - variant.low):
+                side = UP
+            elif value >= -variant.high:
+                side = DOWN
+            else:
+                continue
+            yield slug, candle, side, None
+            continue
+
+        if variant.mode == "cci-rev":
+            value = cci(highs[: i + 1], lows[: i + 1], closes[: i + 1], variant.period)
+            if value is None:
+                continue
+            if value <= -100:
+                side = UP
+            elif value >= 100:
+                side = DOWN
+            else:
+                continue
             yield slug, candle, side, None
             continue
 
@@ -932,8 +1240,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stake", type=float, default=10.0)
     parser.add_argument("--sleep", type=float, default=0.15, help="jeda antar request ke Predict.fun")
     parser.add_argument("--max-markets", type=int, default=0, help="batasi jumlah market (0 = semua)")
-    parser.add_argument("--preset", choices=["default", "rsi", "rsi-bb", "extra", "research", "candle", "all"], default="default",
-                        help="set varian: default, rsi, rsi-bb, extra (EMA/ROC), research (volume/width), candle (pola candle), all")
+    parser.add_argument("--preset", choices=["default", "rsi", "rsi-bb", "extra", "research", "indicator", "timing", "creative", "frontier", "macdfilter", "extreme", "candle", "all"], default="default",
+                        help="set varian: default, rsi, rsi-bb, extra (EMA/ROC), research (volume/width), indicator (Stoch/MACD/Williams/CCI), timing, creative, frontier, macdfilter, extreme, candle (pola candle), all")
     parser.add_argument("--csv", default="", help="simpan daftar trade ke CSV")
     parser.add_argument("--cache", default="", help="file cache data market (JSON) agar iterasi cepat")
     parser.add_argument("--walk-forward", action="store_true",
@@ -959,8 +1267,17 @@ def main(argv: list[str] | None = None) -> int:
         "rsi-bb": rsi_bb_variants(),
         "extra": extra_variants(),
         "research": research_variants(),
+        "indicator": indicator_variants(),
+        "timing": timing_variants(),
+        "creative": creative_variants(),
+        "frontier": frontier_variants(),
+        "macdfilter": macd_filter_variants(),
+        "extreme": extreme_variants(),
         "candle": candle_variants(),
-        "all": DEFAULT_VARIANTS + rsi_variants() + rsi_bb_variants() + extra_variants() + research_variants() + candle_variants(),
+        "all": DEFAULT_VARIANTS + rsi_variants() + rsi_bb_variants() + extra_variants()
+        + research_variants() + indicator_variants() + timing_variants()
+        + creative_variants() + frontier_variants() + macd_filter_variants()
+        + extreme_variants() + candle_variants(),
     }[args.preset]
     variants = list(variants)
     if not args.no_baseline and not any(v.mode == "always-up" for v in variants):

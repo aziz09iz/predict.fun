@@ -53,6 +53,8 @@ class Telegram:
         self.offset = 0
         self.wake_event: threading.Event | None = None  # di-set loop utama (opsional)
         self._queue: queue.Queue[tuple[str, str]] = queue.Queue()
+        # (chat_id, callback_data, message_id, callback_query_id)
+        self._callbacks: queue.Queue[tuple[str, str, int, str]] = queue.Queue()
         self._listener: threading.Thread | None = None
         self._listener_stop = threading.Event()
 
@@ -81,22 +83,56 @@ class Telegram:
                 return self.chat_id
         return None
 
-    def send(self, text: str) -> bool:
-        """Kirim pesan HTML ke chat. Return False kalau tidak terkirim."""
+    @staticmethod
+    def _markup_payload(reply_markup: dict | None) -> str | None:
+        if reply_markup is None:
+            return None
+        return json.dumps(reply_markup, separators=(",", ":"))
+
+    def send(self, text: str, reply_markup: dict | None = None) -> bool:
+        """Kirim pesan HTML ke chat. Return False kalau tidak terkirim.
+
+        ``reply_markup`` (opsional) adalah dict inline keyboard Telegram;
+        ditempel di chunk terakhir supaya tombol tidak berulang.
+        """
         if not self.enabled:
             return False
         if not self.chat_id and not self.discover_chat_id():
             return False
-        for chunk in _chunks(text):
-            self._call(
-                "sendMessage",
-                {
-                    "chat_id": self.chat_id,
-                    "text": chunk,
-                    "parse_mode": "HTML",
-                    "disable_web_page_preview": "true",
-                },
-            )
+        chunks = list(_chunks(text))
+        markup = self._markup_payload(reply_markup)
+        for i, chunk in enumerate(chunks):
+            payload = {
+                "chat_id": self.chat_id,
+                "text": chunk,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": "true",
+            }
+            if markup is not None and i == len(chunks) - 1:
+                payload["reply_markup"] = markup
+            self._call("sendMessage", payload)
+        return True
+
+    def edit(self, text: str, message_id: int, reply_markup: dict | None = None) -> bool:
+        """Edit pesan yang sudah ada (untuk navigasi tombol inline)."""
+        if not self.enabled or not self.chat_id:
+            return False
+        if len(text) > MAX_MESSAGE:
+            return False
+        payload = {
+            "chat_id": self.chat_id,
+            "message_id": int(message_id),
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": "true",
+        }
+        markup = self._markup_payload(reply_markup)
+        if markup is not None:
+            payload["reply_markup"] = markup
+        resp = self._call("editMessageText", payload) or {}
+        if resp.get("ok") is False:
+            # Klik tombol yang sama dua kali: konten tidak berubah, bukan error.
+            return "message is not modified" in str(resp.get("description", "")).lower()
         return True
 
     def send_document(self, filename: str, content: str, caption: str = "") -> bool:
@@ -118,6 +154,16 @@ class Telegram:
         except Exception as exc:  # noqa: BLE001 - jangan pernah bocorkan token
             raise RuntimeError(_sanitize(str(exc), self.token)) from None
         return resp.status_code == 200
+
+    def answer_callback(self, callback_id: str, text: str = "") -> bool:
+        """Hentikan spinner tombol inline (opsional dengan notifikasi singkat)."""
+        if not self.enabled or not callback_id:
+            return False
+        payload: dict = {"callback_query_id": callback_id}
+        if text:
+            payload["text"] = text
+        self._call("answerCallbackQuery", payload)
+        return True
 
     def set_commands(self, commands: list[tuple[str, str]]) -> bool:
         """Daftarkan menu command di UI Telegram."""
@@ -169,6 +215,18 @@ class Telegram:
                 continue
             for upd in resp.get("result", []):
                 self.offset = max(self.offset, int(upd.get("update_id", 0)) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    data = (cb.get("data") or "").strip()
+                    msg = cb.get("message") or {}
+                    chat = msg.get("chat") or {}
+                    if data and chat.get("id") is not None and msg.get("message_id") is not None:
+                        self._callbacks.put(
+                            (str(chat["id"]), data, int(msg["message_id"]), str(cb.get("id") or ""))
+                        )
+                        if self.wake_event is not None:
+                            self.wake_event.set()
+                    continue
                 msg = upd.get("message") or {}
                 text = (msg.get("text") or "").strip()
                 chat = msg.get("chat") or {}
@@ -183,6 +241,15 @@ class Telegram:
         while True:
             try:
                 out.append(self._queue.get_nowait())
+            except queue.Empty:
+                return out
+
+    def poll_callbacks(self) -> list[tuple[str, str, int, str]]:
+        """Ambil update tombol inline: (chat_id, data, message_id, callback_id)."""
+        out = []
+        while True:
+            try:
+                out.append(self._callbacks.get_nowait())
             except queue.Empty:
                 return out
 

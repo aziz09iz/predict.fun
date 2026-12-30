@@ -7,6 +7,7 @@ shares, dan hasil settle menambah payout bersih ke kas.
 
 import sqlite3
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 SCHEMA = """
@@ -66,6 +67,9 @@ class PaperEngine:
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        # Bot, recorder, dan analisa bisa mengakses DB bersamaan: tunggu lock
+        # sebentar daripada langsung "database is locked".
+        self.db.execute("PRAGMA busy_timeout = 5000")
         self.db.executescript(SCHEMA)
         self._migrate()
         self.db.executescript(INDEXES)
@@ -134,6 +138,13 @@ class PaperEngine:
 
     def accounts(self) -> list[str]:
         return [r["name"] for r in self.db.execute("SELECT name FROM accounts ORDER BY created_at")]
+
+    def account_created_at(self, account: str | None = None) -> int | None:
+        name = account or self.account
+        row = self.db.execute(
+            "SELECT created_at FROM accounts WHERE name = ?", (name,)
+        ).fetchone()
+        return int(row["created_at"]) if row and row["created_at"] is not None else None
 
     # -- positions ---------------------------------------------------------
     def position_for(self, market_slug: str, account: str | None = None) -> sqlite3.Row | None:
@@ -366,6 +377,23 @@ class PaperEngine:
             for r in rows
         ]
 
+    @staticmethod
+    def _fmt_ts(ts) -> str:
+        if not ts:
+            return "-"
+        wib = datetime.fromtimestamp(int(ts), UTC) + timedelta(hours=7)
+        return wib.strftime("%m-%d %H:%M")
+
+    def trade_rows(self, account: str | None = None) -> list[sqlite3.Row]:
+        """Semua baris posisi satu akun (semua status), urut id."""
+        return self.db.execute(
+            "SELECT * FROM positions WHERE account = ? ORDER BY id",
+            (account or self.account,),
+        ).fetchall()
+
+    # status yang masih dianggap posisi belum resolved (bukan riwayat trade)
+    UNRESOLVED_STATUSES = ("OPEN", "PENDING", "UNVERIFIED")
+
     def history_text(self, limit: int = 5, account: str | None = None) -> str:
         rows = self.db.execute(
             "SELECT * FROM positions WHERE account = ? AND status != 'OPEN' ORDER BY id DESC LIMIT ?",
@@ -376,27 +404,36 @@ class PaperEngine:
         lines = []
         for p in rows:
             icon = {"WON": "✅", "LOST": "❌"}.get(p["status"], "•")
-            # pnl NULL untuk entry yang gagal / belum settle.
-            pnl = f" {p['pnl']:+.2f}" if p["pnl"] is not None else ""
+            # pnl NULL untuk entry gagal / belum settle.
+            pnl = f"{p['pnl']:+.2f}" if p["pnl"] is not None else "-"
+            entry = self._fmt_ts(p["entry_ts"])
+            solved = self._fmt_ts(p["exit_ts"])
             lines.append(
-                f"{icon} #{p['id']} {p['side']} @{p['odds']:.2f}{pnl} "
-                f"{p['status']} · {p['market_slug']}"
+                f"{icon} #{p['id']} {p['side']:<4} @{p['odds']:.2f} "
+                f"{p['status']:<6} {pnl:>7} "
+                f"entry={entry} solved={solved} · {p['market_slug']}"
             )
         return "\n".join(lines)
 
     def positions_text(self, limit: int = 10, account: str | None = None) -> str:
+        """Hanya posisi yang masih terbuka / belum resolved, tanpa riwayat."""
+        placeholders = ",".join("?" for _ in self.UNRESOLVED_STATUSES)
         rows = self.db.execute(
-            "SELECT * FROM positions WHERE account = ? ORDER BY id DESC LIMIT ?",
-            (account or self.account, limit),
+            f"SELECT * FROM positions WHERE account = ? AND status IN ({placeholders}) "
+            "ORDER BY id DESC LIMIT ?",
+            (account or self.account, *self.UNRESOLVED_STATUSES, limit),
         ).fetchall()
         if not rows:
-            return "Belum ada posisi."
+            return "Tidak ada posisi terbuka."
         lines = []
         for p in rows:
-            pnl = "" if p["pnl"] is None else f" pnl={p['pnl']:+.2f}"
+            pnl = "-" if p["pnl"] is None else f"{p['pnl']:+.2f}"
+            entry = self._fmt_ts(p["entry_ts"])
+            solved = self._fmt_ts(p["exit_ts"])
             lines.append(
-                f"#{p['id']} {p['market_slug']} {p['side']} @{p['odds']:.2f} "
-                f"stake={p['stake']:.2f} {p['status']}{pnl}"
+                f"#{p['id']} {p['side']:<4} @{p['odds']:.2f} "
+                f"stake={p['stake']:.2f} {p['status']:<10} {pnl:>7} "
+                f"entry={entry} solved={solved} · {p['market_slug']}"
             )
         return "\n".join(lines)
 

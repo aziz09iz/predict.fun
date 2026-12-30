@@ -1,4 +1,4 @@
-/opt/btc-updown-paper/data/bot.log {
+/home/ubuntu/zcode/btc-updown-paper/data/bot.log {
     daily
     rotate 14
     compress

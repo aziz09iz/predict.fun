@@ -54,6 +54,7 @@ quotes:
 # out-of-sample dulu. Ledger sudah menyimpan bb_upper/bb_lower/bb_mid sehingga
 # evaluasi ini bisa dilakukan tanpa ubah kode. Lihat research/README.md bagian 14.
 strategies:
+  # Strategi utama Predict (bukti paper 29-12-2026, lihat catatan di atas).
   - name: Pola marubozu-bear · 45-60c
     mode: candle-pattern
     pattern: marubozu-bear
@@ -63,11 +64,55 @@ strategies:
     entry_max_seconds: 150
     enabled: true
 
+  # Diimpor 30-12-2026 dari repositori referensi polymarket-up-down.
+  # paper_only: true = tidak pernah dipilih oleh akun live Predict.
+  # Belum ada bukti OOS di Predict; jalankan paper dulu, jangan jadikan live
+  # sampai evaluasi menunjukkan EV positif.
+  - name: BB-RSI confirm RSI14 nolim
+    mode: bb-rsi-confirm
+    period: 20
+    mult: 2.0
+    max_price: 1.01
+    low: 30
+    high: 70
+    rsi_period: 14
+    paper_only: true
+    enabled: true
+
+  - name: Squeeze20 break nolim
+    mode: squeeze-break
+    period: 20
+    mult: 2.0
+    max_price: 1.01
+    paper_only: true
+    enabled: true
+
+  - name: ShootingStar Down 60c
+    mode: candle-pattern
+    pattern: shooting_star   # alias dari shooting-star
+    max_price: 0.60
+    paper_only: true
+    enabled: true
+
+  - name: BullHarami Up 60c
+    mode: candle-pattern
+    pattern: bullish_harami  # alias dari harami-bull
+    max_price: 0.60
+    paper_only: true
+    enabled: true
+
 trading:
   entry_cutoff_seconds: 30
   settle_fallback_seconds: 600
   # Akun paper juga menunggu resolusi resmi (tanpa fallback spot).
   paper_fallback: false
+  # Filter entry global (opsional, default nonaktif; sama seperti repo referensi):
+  # min_entry_price: 0.35
+  # skip_price_min: 0.55
+  # skip_price_max: 0.65
+  # blocked_hours_utc: [16, 17, 18, 19]
+  # pattern_bb_pos_min: -0.25
+  # pattern_bb_pos_max: 0.0
 
 market:
   price_provider: binance
@@ -79,7 +124,7 @@ runtime:
   candle_limit: 120
 
 notifications:
-  level: 'all'            # all | trades | errors | off
+  level: 'trades'            # all | trades | errors | off
   skip_alerts: digest   # digest | each | off
   daily_summary: true
   daily_summary_hour: 0 # jam UTC

@@ -24,6 +24,11 @@ PATTERN_DIRECTIONS: dict[str, str] = {
     "three-white-soldiers": UP,
     "marubozu-bull": UP,
     "tweezer-bottom": UP,
+    "bullish-kicker": UP,
+    "morning-doji-star": UP,
+    "three-inside-up": UP,
+    "three-outside-up": UP,
+    "bullish-abandoned-baby": UP,
     # Bearish (-> DOWN)
     "shooting-star": DOWN,
     "hanging-man": DOWN,
@@ -35,6 +40,45 @@ PATTERN_DIRECTIONS: dict[str, str] = {
     "three-black-crows": DOWN,
     "marubozu-bear": DOWN,
     "tweezer-top": DOWN,
+    "bearish-kicker": DOWN,
+    "evening-doji-star": DOWN,
+    "three-inside-down": DOWN,
+    "three-outside-down": DOWN,
+    "bearish-abandoned-baby": DOWN,
+}
+
+# Alias nama snake_case dari repo riset/Polymarket supaya config lama tetap jalan.
+PATTERN_ALIASES: dict[str, str] = {
+    "hammer": "hammer",
+    "hanging_man": "hanging-man",
+    "inverted_hammer": "inverted-hammer",
+    "shooting_star": "shooting-star",
+    "dragonfly_doji": "dragonfly-doji",
+    "gravestone_doji": "gravestone-doji",
+    "bullish_marubozu": "marubozu-bull",
+    "bearish_marubozu": "marubozu-bear",
+    "bullish_engulfing": "engulfing-bull",
+    "bearish_engulfing": "engulfing-bear",
+    "bullish_harami": "harami-bull",
+    "bearish_harami": "harami-bear",
+    "piercing_line": "piercing",
+    "dark_cloud_cover": "dark-cloud-cover",
+    "tweezer_bottom": "tweezer-bottom",
+    "tweezer_top": "tweezer-top",
+    "bullish_kicker": "bullish-kicker",
+    "bearish_kicker": "bearish-kicker",
+    "morning_star": "morning-star",
+    "evening_star": "evening-star",
+    "morning_doji_star": "morning-doji-star",
+    "evening_doji_star": "evening-doji-star",
+    "three_white_soldiers": "three-white-soldiers",
+    "three_black_crows": "three-black-crows",
+    "three_inside_up": "three-inside-up",
+    "three_inside_down": "three-inside-down",
+    "three_outside_up": "three-outside-up",
+    "three_outside_down": "three-outside-down",
+    "bullish_abandoned_baby": "bullish-abandoned-baby",
+    "bearish_abandoned_baby": "bearish-abandoned-baby",
 }
 
 PATTERN_LABELS: dict[str, str] = {
@@ -58,6 +102,16 @@ PATTERN_LABELS: dict[str, str] = {
     "three-black-crows": "Three Black Crows",
     "marubozu-bear": "Bearish Marubozu",
     "tweezer-top": "Tweezer Top",
+    "bullish-kicker": "Bullish Kicker",
+    "bearish-kicker": "Bearish Kicker",
+    "morning-doji-star": "Morning Doji Star",
+    "evening-doji-star": "Evening Doji Star",
+    "three-inside-up": "Three Inside Up",
+    "three-inside-down": "Three Inside Down",
+    "three-outside-up": "Three Outside Up",
+    "three-outside-down": "Three Outside Down",
+    "bullish-abandoned-baby": "Bullish Abandoned Baby",
+    "bearish-abandoned-baby": "Bearish Abandoned Baby",
 }
 
 
@@ -107,6 +161,11 @@ def _marubozu_shape(c, bullish: bool) -> bool:
 
 def _mid_body(c) -> float:
     return (c.open + c.close) / 2.0
+
+
+def _is_doji(c, max_body_ratio: float = 0.1) -> bool:
+    body, rng, _upper, _lower = _parts(c)
+    return rng > 0 and body <= max_body_ratio * rng
 
 
 # -- pola 1 candle (+ konteks candle sebelumnya) ---------------------------
@@ -241,6 +300,20 @@ def _tweezer_top(candles) -> bool:
     return curr.close < prev.close and abs(prev.high - curr.high) <= tolerance
 
 
+def _bullish_kicker(candles) -> bool:
+    if len(candles) < 2:
+        return False
+    prev, curr = candles[-2], candles[-1]
+    return _is_bear(prev) and _is_bull(curr) and curr.open > prev.open
+
+
+def _bearish_kicker(candles) -> bool:
+    if len(candles) < 2:
+        return False
+    prev, curr = candles[-2], candles[-1]
+    return _is_bull(prev) and _is_bear(curr) and curr.open < prev.open
+
+
 # -- pola 3 candle ---------------------------------------------------------
 def _morning_star(candles) -> bool:
     if len(candles) < 3:
@@ -265,6 +338,32 @@ def _evening_star(candles) -> bool:
         _is_bull(first)
         and first_body > 0
         and middle_body <= 0.5 * first_body
+        and _is_bear(last)
+        and last.close < _mid_body(first)
+    )
+
+
+def _morning_doji_star(candles) -> bool:
+    if len(candles) < 3:
+        return False
+    first, middle, last = candles[-3], candles[-2], candles[-1]
+    return (
+        _is_bear(first)
+        and _is_doji(middle)
+        and max(middle.open, middle.close) < first.close
+        and _is_bull(last)
+        and last.close > _mid_body(first)
+    )
+
+
+def _evening_doji_star(candles) -> bool:
+    if len(candles) < 3:
+        return False
+    first, middle, last = candles[-3], candles[-2], candles[-1]
+    return (
+        _is_bull(first)
+        and _is_doji(middle)
+        and min(middle.open, middle.close) > first.close
         and _is_bear(last)
         and last.close < _mid_body(first)
     )
@@ -300,6 +399,62 @@ def _three_black_crows(candles) -> bool:
     return c1.close <= c2.open <= c1.open and c2.close <= c3.open <= c2.open
 
 
+def _three_inside_up(candles) -> bool:
+    if len(candles) < 3:
+        return False
+    c1, c2, c3 = candles[-3], candles[-2], candles[-1]
+    return _harami_bull([c1, c2]) and _is_bull(c3) and c3.close > c2.close
+
+
+def _three_inside_down(candles) -> bool:
+    if len(candles) < 3:
+        return False
+    c1, c2, c3 = candles[-3], candles[-2], candles[-1]
+    return _harami_bear([c1, c2]) and _is_bear(c3) and c3.close < c2.close
+
+
+def _three_outside_up(candles) -> bool:
+    if len(candles) < 3:
+        return False
+    c1, c2, c3 = candles[-3], candles[-2], candles[-1]
+    return _engulfing_bull([c1, c2]) and _is_bull(c3) and c3.close > c2.close
+
+
+def _three_outside_down(candles) -> bool:
+    if len(candles) < 3:
+        return False
+    c1, c2, c3 = candles[-3], candles[-2], candles[-1]
+    return _engulfing_bear([c1, c2]) and _is_bear(c3) and c3.close < c2.close
+
+
+def _bullish_abandoned_baby(candles) -> bool:
+    if len(candles) < 3:
+        return False
+    c1, c2, c3 = candles[-3], candles[-2], candles[-1]
+    return (
+        _is_bear(c1)
+        and _is_doji(c2)
+        and c2.high < c1.low
+        and _is_bull(c3)
+        and c3.open > c2.high
+        and c3.close > _mid_body(c1)
+    )
+
+
+def _bearish_abandoned_baby(candles) -> bool:
+    if len(candles) < 3:
+        return False
+    c1, c2, c3 = candles[-3], candles[-2], candles[-1]
+    return (
+        _is_bull(c1)
+        and _is_doji(c2)
+        and c2.low > c1.high
+        and _is_bear(c3)
+        and c3.open < c2.low
+        and c3.close < _mid_body(c1)
+    )
+
+
 _DETECTORS = {
     "hammer": _hammer,
     "inverted-hammer": _inverted_hammer,
@@ -321,12 +476,28 @@ _DETECTORS = {
     "three-black-crows": _three_black_crows,
     "marubozu-bear": _marubozu_bear,
     "tweezer-top": _tweezer_top,
+    "bullish-kicker": _bullish_kicker,
+    "bearish-kicker": _bearish_kicker,
+    "morning-doji-star": _morning_doji_star,
+    "evening-doji-star": _evening_doji_star,
+    "three-inside-up": _three_inside_up,
+    "three-inside-down": _three_inside_down,
+    "three-outside-up": _three_outside_up,
+    "three-outside-down": _three_outside_down,
+    "bullish-abandoned-baby": _bullish_abandoned_baby,
+    "bearish-abandoned-baby": _bearish_abandoned_baby,
 }
+
+
+def resolve_pattern(name: str) -> str:
+    """Nama kanonik pola (menerima alias snake_case)."""
+    key = (name or "").strip()
+    return PATTERN_ALIASES.get(key, key)
 
 
 def detect_pattern(candles, name: str) -> bool:
     """True kalau candle terakhir membentuk pola ``name``."""
-    detector = _DETECTORS.get(name)
+    detector = _DETECTORS.get(resolve_pattern(name))
     if detector is None or not candles:
         return False
     return bool(detector(candles))

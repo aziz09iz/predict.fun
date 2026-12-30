@@ -22,7 +22,14 @@ sebelum mengaktifkannya.
   settlement).
 - **Multi-strategi & multi-akun**: satu akun per strategi, saldo dan statistik
   terpisah. Tiap strategi bisa diaktifkan/dinonaktifkan dari Telegram
-  (`/strategy on|off <nama>`) dan tersimpan di `config.yaml`.
+  (`/strategy on|off <nama>`) dan tersimpan di `config.yaml`. Strategi dengan
+  `paper_only: true` tidak pernah dipilih akun live.
+- **Fitur dari repo referensi `polymarket-up-down`** (30-12-2026): 16
+  indikator teknikal, 30 pola candle + alias nama snake_case, 41 mode strategi,
+  `EntryFilters` global, `reverse`, filter jendela berbasis fraksi, inline UI
+  Telegram (`/report [paper|live|live+paper]`, `/reconcile`, konfirmasi `/set`
+  & pause), digest skip, alert service gagal (`alert.py` + unit systemd), dan
+  preset backtest baru.
 - **Akun seperti akun asli**: kas berkurang saat entry (stake + fee), shares,
   payout 1 per share, fee taker resmi Predict, exposure/equity, riwayat harian.
 - **Settlement** dari hasil resmi market; akun paper boleh memakai fallback spot.
@@ -80,11 +87,30 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 |---|---|---|
 | `ema-cross` | EMA(period/2) > EMA(period) → **UP**, selain itu DOWN | `period` |
 | `roc-mom` | Rate of Change(period) > 0 → **UP**, < 0 → DOWN | `period` |
-| `candle-pattern` | candle terakhir membentuk pola `pattern` → sisi tetap pola (bullish → **UP**, bearish → **DOWN**) | `pattern` |
+| `candle-pattern` | candle terakhir membentuk pola `pattern` → sisi tetap pola (bullish → **UP**, bearish → **DOWN**) | `pattern`, `reverse` |
+| `stoch-momentum` / `stoch-reversal` | Stochastic %K ≥ `high` → UP / ≤ `low` → DOWN (momentum) atau kebalikannya (reversal) | `period`, `low`, `high` |
+| `macd-cross` | histogram MACD > 0 → UP, < 0 → DOWN | `period` |
+| `williams-rev` | Williams %R ≤ -(100−`low`) → UP, ≥ -`high` → DOWN | `period`, `low`, `high` |
+| `cci-rev` | CCI ≤ -100 → UP, ≥ +100 → DOWN | `period` |
+| `ensemble` | voting ≥2 dari 3 (RSI, MACD histogram, Stochastic) | `period`, `rsi_period`, `low`, `high` |
+| `streak-follow` / `streak-fade` | ikut / lawan streak arah close minimal `period` candle | `period` |
+| `donchian-break` | tembus channel Donchian(period) → searah | `period` |
+| `keltner-break` | close di luar EMA ± `mult`×ATR → searah | `period`, `mult` |
+| `adx-trend` | ADX ≥ `low`, arah dari DI+ vs DI- | `period`, `low` |
+| `obv-trend` | slope OBV(period) > 0 → UP, < 0 → DOWN | `period` |
+| `mfi-momentum` / `mfi-reversal` | MFI ≤ `low` → UP / ≥ `high` → DOWN (momentum) atau kebalikannya (reversal) | `period`, `low`, `high` |
+| `cmf-trend` | Chaikin Money Flow > 0 → UP, < 0 → DOWN | `period` |
+| `fisher-cross` | Fisher naik → UP, turun → DOWN | `period` |
+| `squeeze-break` | lebar Bollinger > 2×`mult`×ATR lalu tembus band → searah | `period`, `mult` |
+| `vwap-trend` | close > VWAP(period) → UP, < → DOWN | `period` |
+| `longshot-buy` / `favorite-buy` | beli sisi odds ekstrem ≤ `low` / ≥ `high` | `low`, `high` |
+| `macd-rsi` / `macd-stoch` / `macd-zero` | histogram MACD dikonfirmasi RSI/Stochastic ekstrem, atau MACD di atas/bawah nol | `period`, `rsi_period`, `low`, `high` |
 
 ### Pola candle (`patterns.py`)
 
-20 pola klasik, semuanya dihitung dari candle 1m yang sudah closed:
+30 pola klasik, semuanya dihitung dari candle 1m yang sudah closed. Nama
+snake_case dari repo referensi (mis. `shooting_star`, `bullish_harami`,
+`three_outside_up`) otomatis dipetakan lewat `resolve_pattern`.
 
 **Bullish → UP**
 
@@ -100,6 +126,10 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 | `three-white-soldiers` | 3 candle bullish berurutan, close makin tinggi, body ≥ 50% range |
 | `marubozu-bull` | bullish, body ≥ 80% range, wick ≤ 10% range |
 | `tweezer-bottom` | 2 candle (bearish lalu bullish) dengan low yang sama (±10% range) |
+| `morning-doji-star` | morning star dengan candle tengah doji |
+| `three-inside-up` | harami bullish lalu candle bullish menutup di atas candle harami |
+| `three-outside-up` | engulfing bullish lalu candle bullish lanjutan |
+| `bullish-abandoned-baby` | bearish → doji gap turun → bullish gap naik |
 
 **Bearish → DOWN**
 
@@ -115,20 +145,35 @@ market**. Semua keputusan memakai candle 1m yang sudah **closed**, lalu difilter
 | `three-black-crows` | 3 candle bearish berurutan, close makin rendah, body ≥ 50% range |
 | `marubozu-bear` | bearish, body ≥ 80% range, wick ≤ 10% range |
 | `tweezer-top` | 2 candle (bullish lalu bearish) dengan high yang sama (±10% range) |
+| `bearish-kicker` | candle bullish lalu candle bearish yang membuka lebih rendah dari open sebelumnya |
+| `evening-doji-star` | evening star dengan candle tengah doji |
+| `three-inside-down` | harami bearish lalu candle bearish menutup di bawah candle harami |
+| `three-outside-down` | engulfing bearish lalu candle bearish lanjutan |
+| `bearish-abandoned-baby` | bullish → doji gap naik → bearish gap turun |
 
 ### Yang aktif sekarang
 
-`config.yaml` - **satu akun paper** sejak reset 29-12-2026 17:49 WIB: strategi
-terbaik yang profitnya konsisten di kedua periode, `Pola marubozu-bear ·
-45-60c` (odds 0.45-0.60, jendela entry candle 60-150s, entry aktual
-~120-210s setelah market dibuka). Saldo awal $1000.
+`config.yaml` - sejak reset 29-12-2026 17:49 WIB berisi **1 akun paper utama**
+`Pola marubozu-bear · 45-60c` (odds 0.45-0.60, jendela entry candle 60-150s,
+entry aktual ~120-210s setelah market dibuka) sebagai satu-satunya strategi
+aktif dengan bukti Predict. Pada 30-12-2026 ditambahkan **4 akun paper
+eksploratif** dari repo referensi polymarket-up-down, semuanya dengan
+`paper_only: true` (tidak pernah dipilih akun live) dan saldo awal masing-masing
+$1000:
 
 | Strategi | Mode | Parameter | Status |
 |---|---|---|---|
-| `Pola marubozu-bear · 45-60c` | candle-pattern | pola `marubozu-bear` → DOWN | ✅ aktif (satu-satunya) |
+| `Pola marubozu-bear · 45-60c` | candle-pattern | pola `marubozu-bear` → DOWN, odds 0.45-0.60 | ✅ aktif utama |
+| `BB-RSI confirm RSI14 nolim` | bb-rsi-confirm | BB20x2 + RSI14 ≥70/≤30, tanpa batas odds | 🧪 paper_only (30-12) |
+| `Squeeze20 break nolim` | squeeze-break | BB20x2 + ekspansi ATR20, tanpa batas odds | 🧪 paper_only (30-12) |
+| `ShootingStar Down 60c` | candle-pattern | alias `shooting_star` → DOWN, ≤0.60 | 🧪 paper_only (30-12) |
+| `BullHarami Up 60c` | candle-pattern | alias `bullish_harami` → UP, ≤0.60 | 🧪 paper_only (30-12) |
 | `Pola engulfing-bull · 45-60c` | candle-pattern | pola `engulfing-bull` → UP | ❌ dihapus 29-12 |
 | `Pola tweezer-top · 45-60c` | candle-pattern | pola `tweezer-top` → DOWN | ❌ dihapus 29-12 |
 | `Pola <pola> · 60-75c` (5 pola) | candle-pattern | odds 0.60-0.75 | ❌ dihapus 29-12 |
+
+Keempat akun eksploratif belum punya bukti out-of-sample di Predict; jangan
+dijadikan live sampai evaluasi paper menunjukkan EV positif.
 
 Alasan penghapusan (bukti lengkap di bagian karakteristik WON vs LOST di bawah
 dan `research/README.md` bagian 14):
@@ -482,10 +527,23 @@ strategies:
     low: 30             # opsional: threshold RSI oversold
     high: 70            # opsional: threshold RSI overbought
     rsi_period: 5       # opsional: periode RSI
-    pattern: hammer     # opsional: nama pola untuk mode "candle-pattern"
+    pattern: hammer     # opsional: nama pola untuk mode "candle-pattern" (kanonik atau alias snake_case)
+    reverse: false      # opsional: balik sisi sinyal (uji mean reversion)
+    paper_only: false   # opsional: true = tidak pernah dipilih akun live
     entry_min_seconds: 0  # opsional: jendela entry min (waktu open candle, detik sejak market dibuka)
     entry_max_seconds: 0  # opsional: jendela entry max (0 = tanpa batas)
+    entry_min_frac: 0.0    # opsional: fraksi window market min (0..1), berbasis waktu close candle
+    entry_max_frac: 1.0    # opsional: fraksi window market max
     enabled: true
+
+# Filter entry global opsional (default semua off, lihat EntryFilters di strategy.py):
+trading:
+  min_entry_price: 0.0          # tolak ask di bawah ini
+  skip_price_min: null          # tolak ask di zona rugi [skip_price_min, skip_price_max)
+  skip_price_max: null
+  blocked_hours_utc: []          # tolak entry pada jam UTC ini (WIB = UTC+7)
+  pattern_bb_pos_min: null      # khusus candle-pattern: posisi BB (close-mid)/(upper-lower)
+  pattern_bb_pos_max: null      # tolak bila posisi BB masuk [min, max)
 ```
 
 ## Struktur proyek
@@ -508,15 +566,17 @@ btc-updown-paper/
 │       ├── backtest.py         # backtest historis + varian + walk-forward
 │       ├── config.py           # loader config.yaml + .env
 │       ├── models.py           # Candle, Market
-│       ├── indicators.py       # SMA, Bollinger, RSI, EMA, ROC
-│       ├── patterns.py         # 20 detektor pola candle (OHLC 1m)
+│       ├── indicators.py       # SMA, Bollinger, RSI, EMA, ROC, MACD, Stochastic, ADX, ATR, MFI, CMF, Fisher, dll.
+│       ├── patterns.py         # 30 detektor pola candle (OHLC 1m) + alias snake_case
+│       ├── report.py           # laporan markdown (/report paper|live|live+paper)
+│       ├── alert.py            # alert Telegram bila unit systemd gagal (OnFailure=)
 │       ├── quotes.py           # perekam bid/ask asli order book (data backtest)
 │       ├── strategy.py         # semua aturan entry
 │       ├── engine.py           # ledger SQLite (multi-akun)
 │       ├── live.py             # eksekusi live via SDK Predict + guardrail
 │       ├── feeds/              # http, price (WS/REST), predictfun (WS/REST)
 │       └── notify/             # telegram (alert + command)
-└── tests/                      # 241 unit test (unittest), tanpa network
+└── tests/                      # 279 unit test (unittest), tanpa network
 ```
 
 ## Instalasi
@@ -540,6 +600,7 @@ fallback REST), `pyyaml` (config.yaml), `httpx` (satu client HTTP bersama),
 .venv/bin/python -m btc_updown --test-telegram
 .venv/bin/python -m btc_updown --no-telegram
 .venv/bin/python -m btc_updown --config /path/config.yaml
+.venv/bin/python -m btc_updown --no-commands   # tanpa listener command Telegram
 
 # live (lihat tutorial di bawah)
 .venv/bin/python -m btc_updown --live-setup     # approval trading on-chain (sekali)
@@ -586,7 +647,7 @@ trade dianggap tidak terjadi. Rekaman baru terkumpul sejak perekam diaktifkan
 .venv/bin/python -m btc_updown.backtest --hours 72 --preset all --walk-forward --train-hours 12 --test-hours 12
 ```
 
-- `--preset`: `default`, `rsi`, `rsi-bb`, `extra` (EMA/ROC), `research` (volume/volatility regime), `candle` (20 pola candle × 4 konfigurasi), `all`.
+- `--preset`: `default`, `rsi`, `rsi-bb`, `extra` (EMA/ROC), `research` (volume/volatility regime), `indicator` (Stochastic/MACD), `frontier` (Donchian/Keltner/ADX/MFI/CMF/Fisher/Squeeze/VWAP), `creative` (ensemble/streak), `timing` (filter jendela awal/tengah/akhir), `macdfilter`, `extreme` (longshot/favorite), `candle` (30 pola candle × 4 konfigurasi), `all`.
 - `--cache`: simpan data market ke JSON agar iterasi varian berikutnya cepat.
 - `--walk-forward`: pilih parameter di train, ukur di test (out-of-sample) + baseline always-UP.
 - Kolom **Edge** = `win% − avg odds`; **PF** = profit factor; **DD** = max drawdown.
@@ -623,11 +684,18 @@ Dua file, dipisah jelas:
 | `quotes.levels` | `5` | Level order book yang disimpan (0 = hanya top of book) |
 | `strategies` | 2 strategi | Daftar strategi (satu akun per item) |
 | `strategies[].min_price` | `0` | Odds minimum untuk entry (dicek ulang setelah latensi & depth) |
-| `strategies[].pattern` | `""` | Nama pola untuk `mode: candle-pattern` (lihat tabel pola candle) |
+| `strategies[].pattern` | `""` | Nama pola untuk `mode: candle-pattern` (kanonik atau alias snake_case; lihat tabel pola candle) |
+| `strategies[].reverse` | `false` | Balik sisi sinyal (mis. pola bearish jadi entry UP) |
+| `strategies[].paper_only` | `false` | `true` = dilewati saat memilih strategi untuk akun live (`select_specs`) |
+| `strategies[].entry_min_frac` / `entry_max_frac` | `0.0` / `1.0` | Filter fraksi window market berdasarkan waktu close candle |
 | `strategies[].entry_min_seconds` / `entry_max_seconds` | `0` / `0` | Jendela entry berbasis waktu open candle sinyal (detik sejak market dibuka); entry aktual ~60s setelahnya; `0` = tanpa batas |
 | `trading.entry_cutoff_seconds` | `30` | Jangan entry sedekat ini ke akhir market (`/set cutoff`) |
 | `trading.settle_fallback_seconds` | `600` | Tunggu sebelum settle fallback |
 | `trading.paper_fallback` | `true` | Akun paper boleh settle pakai spot kalau market telat (live selalu menunggu resmi) |
+| `trading.min_entry_price` | `0.0` | Filter global: tolak ask di bawah nilai ini |
+| `trading.skip_price_min` / `skip_price_max` | `null` | Filter global: tolak ask di zona rugi `[min, max)` |
+| `trading.blocked_hours_utc` | `[]` | Filter global: jam UTC yang diblokir (WIB = UTC+7) |
+| `trading.pattern_bb_pos_min` / `pattern_bb_pos_max` | `null` | Filter global khusus `candle-pattern`: tolak bila `(close-mid)/(upper-lower)` di rentang ini |
 | `market.price_provider` | `binance` | Provider harga utama |
 | `market.prefer_websocket` | `true` | Pakai WS kalau tersedia |
 | `market.ws_stale_seconds` | `90` | Stream dianggap basi → refresh REST |
@@ -656,11 +724,12 @@ Dua file, dipisah jelas:
 | `/leaderboard` | Ranking semua akun berdasarkan PnL (alias `/lb`) |
 | `/history` | Trade terakhir yang selesai per akun |
 | `/positions` | Posisi terakhir per akun |
-| `/report` | Bot mengirim file `.md` berisi statistik & summary lengkap per akun (mirip summary akun MT5) |
+| `/report [paper|live|live+paper]` | Bot mengirim file `.md` berisi statistik & summary lengkap per akun (mirip summary akun MT5); default semua |
+| `/reconcile` | Rekonsiliasi status posisi/akun dengan ledger |
 | `/strategy` | Strategi aktif **dan nonaktif** beserta parameternya |
 | `/strategy on\|off <nama>` | Aktifkan/nonaktifkan satu strategi (tersimpan di config) |
 | `/settings` | Konfigurasi aktif |
-| `/set <key> <value>` | Ubah setting (stake, poll, cutoff, skip_alerts, notify, daily_summary, daily_summary_hour) |
+| `/set <key> <value>` | Ubah setting (stake, poll, cutoff, skip_alerts, notify, daily_summary, daily_summary_hour); diminta konfirmasi lewat inline button |
 | `/notify [level]` | Level notifikasi: `all`, `trades`, `settle`, `errors`, `off` |
 | `/pause` | Berhenti buka posisi baru (posisi lama tetap settle) |
 | `/resume` | Lanjut setelah pause |
@@ -682,16 +751,22 @@ data periode sebelumnya.
 
 ## Deploy sebagai service
 
-File siap pakai ada di `deploy/` (asumsi proyek di `/opt/btc-updown-paper`):
+File siap pakai ada di `deploy/` (path contoh memakai
+`/home/ubuntu/zcode/btc-updown-paper`):
 
 ```bash
-sudo cp -r btc-updown-paper /opt/
-cd /opt/btc-updown-paper && python3 -m venv .venv && .venv/bin/pip install -e .
+cd /home/ubuntu/zcode/btc-updown-paper && python3 -m venv .venv && .venv/bin/pip install -e .
 sudo cp deploy/btc-updown-paper.service /etc/systemd/system/
+sudo cp deploy/btc-updown-alert@.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now btc-updown-paper
 sudo journalctl -u btc-updown-paper -f     # atau tail -f data/bot.log
 ```
+
+Unit `btc-updown-paper.service` dan `btc-updown-live.service` memakai
+`OnFailure=btc-updown-alert@%n.service`; bila service berhenti, unit template
+`deploy/btc-updown-alert@.service` menjalankan `python -m btc_updown.alert`
+dan mengirim pesan ke Telegram.
 
 Service memakai `Restart=always`. Logrotate (`deploy/btc-updown-paper.logrotate`)
 merotasi `data/bot.log` harian, menyimpan 14 file terkompresi:

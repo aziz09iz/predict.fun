@@ -99,7 +99,8 @@ def _request(
         if resp.status_code >= 400:
             raise HttpError(resp.status_code, url, (resp.text or "")[:500])
         return resp.text
-    raise last_error  # pragma: no cover - loop selalu return/raise
+    assert last_error is not None  # pragma: no cover - loop selalu return/raise
+    raise last_error
 
 
 def get_json(url: str, params: dict | None = None, headers: dict | None = None,
@@ -143,3 +144,34 @@ def post_form(url: str, fields: dict, timeout: float = 20, retries: int = 1):
             timeout=timeout, retries=retries,
         )
     )
+
+
+def post_multipart(
+    url: str,
+    fields: dict,
+    files: dict,
+    timeout: float = 20,
+    retries: int = 1,
+):
+    """POST multipart/form-data (mis. Telegram sendDocument).
+
+    ``files``: ``{field: (filename, content_bytes, content_type)}``.
+    """
+    last_error: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            resp = _client().post(url, data=fields, files=files, timeout=timeout)
+        except httpx.HTTPError as exc:
+            last_error = exc
+            if attempt < retries:
+                time.sleep(min(2**attempt, 8))
+                continue
+            raise
+        if resp.status_code in RETRY_STATUS and attempt < retries:
+            time.sleep(_retry_after(resp) or min(2**attempt, 8))
+            continue
+        if resp.status_code >= 400:
+            raise HttpError(resp.status_code, url, (resp.text or "")[:500])
+        return json.loads(resp.text)
+    assert last_error is not None  # pragma: no cover - loop selalu return/raise
+    raise last_error

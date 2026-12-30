@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from .strategy import DEFAULT_STRATEGIES, StrategySpec
+from .strategy import DEFAULT_STRATEGIES, EntryFilters, StrategySpec
 
 DEFAULT_CONFIG_PATH = Path.cwd() / "config.yaml"
 DEFAULT_ENV_FILE = Path.cwd() / ".env"
@@ -66,6 +66,36 @@ def _int(value, default: int) -> int:
         return default
 
 
+def _opt_float(value) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _hours_utc(value) -> tuple[int, ...]:
+    """Normalisasi daftar jam UTC (list YAML atau string dipisah koma)."""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        items = [x.strip() for x in value.split(",")]
+    elif isinstance(value, (list, tuple, set)):
+        items = list(value)
+    else:
+        return ()
+    hours = set()
+    for item in items:
+        try:
+            hour = int(item)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= hour <= 23:
+            hours.add(hour)
+    return tuple(sorted(hours))
+
+
 # -- model -----------------------------------------------------------------
 @dataclass
 class Config:
@@ -95,9 +125,11 @@ class Config:
     strategy_specs: tuple[StrategySpec, ...] = DEFAULT_STRATEGIES
 
     # Trading
+    entry_filters: EntryFilters = EntryFilters()
     entry_cutoff_seconds: int = 30
     settle_fallback_seconds: int = 600
     paper_fallback: bool = True  # akun paper boleh settle pakai spot kalau market telat
+    paper_latency_seconds: float = 0.0  # simulasi jeda taker sebelum paper fill
 
     # Market data
     price_provider: str = "binance"
@@ -120,6 +152,7 @@ class Config:
     live_max_daily_loss: float = 25.0
     live_max_open_positions: int = 2
     live_auto_redeem: bool = False
+    live_reconcile_seconds: int = 600  # 0 = mati; cek on-chain vs ledger terjadwal
 
 
 def parse_strategy_dict(item: dict) -> StrategySpec:
@@ -137,7 +170,11 @@ def parse_strategy_dict(item: dict) -> StrategySpec:
         entry_min_seconds=_int(item.get("entry_min_seconds"), 0),
         entry_max_seconds=_int(item.get("entry_max_seconds"), 0),
         enabled=_as_bool(item.get("enabled"), True),
+        paper_only=_as_bool(item.get("paper_only"), False),
         pattern=str(item.get("pattern") or ""),
+        entry_min_frac=_float(item.get("entry_min_frac"), 0.0),
+        entry_max_frac=_float(item.get("entry_max_frac"), 1.0),
+        reverse=_as_bool(item.get("reverse"), False),
     )
 
 
@@ -158,9 +195,10 @@ def load_config(path: str | Path | None = None, env_path: str | Path | None = No
     live = data.get("live") or {}
     quotes = data.get("quotes") or {}
 
+    raw_specs = data.get("strategies")
     specs = [
         parse_strategy_dict(item)
-        for item in (data.get("strategies") or [])
+        for item in (raw_specs or [])
         if isinstance(item, dict)
     ]
 
@@ -179,10 +217,20 @@ def load_config(path: str | Path | None = None, env_path: str | Path | None = No
         quotes_db_path=str(quotes.get("db_path") or "data/quotes.db"),
         quotes_sample_seconds=_float(quotes.get("sample_seconds"), 15.0),
         quotes_levels=_int(quotes.get("levels"), 5),
-        strategy_specs=tuple(specs) or DEFAULT_STRATEGIES,
+        # `strategies: []` eksplisit berarti kosong; key yang tidak ada = default.
+        strategy_specs=tuple(specs) if raw_specs is not None else DEFAULT_STRATEGIES,
+        entry_filters=EntryFilters(
+            min_price=_float(trading.get("min_entry_price"), 0.0),
+            skip_price_min=_opt_float(trading.get("skip_price_min")),
+            skip_price_max=_opt_float(trading.get("skip_price_max")),
+            blocked_hours_utc=_hours_utc(trading.get("blocked_hours_utc")),
+            pattern_bb_pos_min=_opt_float(trading.get("pattern_bb_pos_min")),
+            pattern_bb_pos_max=_opt_float(trading.get("pattern_bb_pos_max")),
+        ),
         entry_cutoff_seconds=_int(trading.get("entry_cutoff_seconds"), 30),
         settle_fallback_seconds=_int(trading.get("settle_fallback_seconds"), 600),
         paper_fallback=_as_bool(trading.get("paper_fallback"), True),
+        paper_latency_seconds=_float(trading.get("paper_latency_seconds"), 0.0),
         price_provider=str(market.get("price_provider") or "binance").lower(),
         prefer_websocket=_as_bool(market.get("prefer_websocket"), True),
         ws_stale_seconds=_float(market.get("ws_stale_seconds"), 90.0),
@@ -197,6 +245,7 @@ def load_config(path: str | Path | None = None, env_path: str | Path | None = No
         live_max_daily_loss=_float(live.get("max_daily_loss"), 25.0),
         live_max_open_positions=_int(live.get("max_open_positions"), 2),
         live_auto_redeem=_as_bool(live.get("auto_redeem"), False),
+        live_reconcile_seconds=_int(live.get("reconcile_seconds"), 600),
     )
     return apply_env(cfg, env_path)
 
@@ -218,6 +267,17 @@ def _fmt_scalar(value) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def update_env_value(path: str | Path, key: str, value: str) -> None:
+    """Set satu ``KEY=VALUE`` di .env tanpa menyentuh komentar/baris lain."""
+    p = Path(path)
+    lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+    for i, line in enumerate(lines):
+        if re.match(rf"^{re.escape(key)}\s*=", line):
+            lines[i] = f"{key}={value}"
+            break
+    else:
+        lines.append(f"{key}={value}")
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def update_yaml_scalar(path: str | Path, dotted_key: str, value) -> None:
